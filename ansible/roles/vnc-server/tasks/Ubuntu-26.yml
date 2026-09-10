@@ -74,7 +74,7 @@
   become: true
   become_user: "{{ vnc_server_user }}"
   environment:
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[vnc_server_user][1] }}/bus"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ getent_passwd[vnc_server_user][1] }}/bus"
 
 - name: "systemd unit file templated"
   ansible.builtin.template:
