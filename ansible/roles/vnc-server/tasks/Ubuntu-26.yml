@@ -30,18 +30,6 @@
   delay: 10
   retries: 60
 
-# Tells applications to prefer NVIDIA GPU for rendering, if one is available
-# Alternative to VGL, which doesn't work on Wayland
-- name: NVIDIA GPU offload support enabled for desktop apps
-  ansible.builtin.copy:
-    dest: /etc/environment.d/90-nvidia-offload.conf
-    owner: root
-    group: root
-    mode: "0644"
-    content: |
-      __NV_PRIME_RENDER_OFFLOAD=1
-      __GLX_VENDOR_LIBRARY_NAME=nvidia
-
 # w0vncserver proxies a native display instead of using a virtual session
 - name: systemd target set to graphical
   ansible.builtin.command: systemctl set-default graphical.target
