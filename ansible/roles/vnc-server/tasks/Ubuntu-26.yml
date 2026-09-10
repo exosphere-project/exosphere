@@ -1,0 +1,87 @@
+---
+- name: Ubuntu repo (old) TigerVNC packages removed
+  ansible.builtin.package:
+    name:
+      - tigervnc-common
+      - tigervnc-tools
+      - tigervnc-standalone-server
+      - tigervnc-scraping-server
+      - tigervnc-viewer
+    state: absent
+  # This stuff waits for APT/dpkg lock if unattended upgrades are running
+  register: "apt_status"
+  until: "apt_status is success"
+  delay: 10
+  retries: 60
+
+- name: Upstream TigerVNC package downloaded
+  ansible.builtin.get_url:
+    url: "{{ vncserver_package_url }}"
+    dest: "/tmp/{{ vncserver_package }}"
+    mode: "0644"
+
+- name: VNC server package installed
+  ansible.builtin.package:
+    deb: "/tmp/{{ vncserver_package }}"
+    state: present
+  # This stuff waits for APT/dpkg lock if unattended upgrades are running
+  register: "apt_status"
+  until: "apt_status is success"
+  delay: 10
+  retries: 60
+
+# TODO: enable GPU acceleration via optimus or something
+
+# w0vncserver proxies a native display instead of using a virtual session
+- name: systemd target set to graphical
+  ansible.builtin.command: systemctl set-default graphical.target
+
+- name: graphical target isolated
+  ansible.builtin.command: systemctl isolate graphical.target
+
+- name: GNOME Display Manager systemd service enabled and started
+  ansible.builtin.systemd_service:
+    name: gdm.service
+    enabled: yes
+    state: started
+
+# GNOME/TigerVNC uses a UUIDv4 token to remember screen sharing permissions
+# This section bypasses the consent popup dialogue when starting a VNC server for the first time
+- name: UUIDv4 token generated
+  ansible.builtin.set_fact:
+    vnc_restore_token: >-
+      {{ lookup('pipe', 'python3 -c "import uuid; print(uuid.uuid4())"') | trim }}
+
+- name: TigerVNC restoretoken written to file
+  ansible.builtin.copy:
+    content: "{{ vnc_restore_token }}"
+    dest: "/home/{{ vnc_server_user }}/.vnc/restoretoken"
+    owner: "{{ vnc_server_user }}"
+    group: "{{ vnc_server_user }}"
+    mode: "0660"
+
+- name: Token permissions written to freedesktop permission store
+  ansible.builtin.command: >
+    gdbus call --session 
+      --dest org.freedesktop.impl.portal.PermissionStore
+      --object-path /org/freedesktop/impl/portal/PermissionStore
+      --method org.freedesktop.impl.portal.PermissionStore.Set
+      remote-desktop 
+      true 
+      "{{ vnc_restore_token }}" 
+      "{'': ['yes']}"
+      "<('GNOME', uint32 1, <(int64 1788983495954244, int64 1788983495954244, uint32 3, false, [(uint32 0, uint32 1, <'RHT:QEMU Monitor:0x00000000'>)])>)>"
+  become: true
+  become_user: "{{ vnc_server_user }}"
+
+- name: "systemd unit file templated"
+  ansible.builtin.template:
+    src: "ubuntu-26-w0vncserver.service.j2"
+    dest: "/etc/systemd/system/w0vncserver.service"
+
+- name: "w0vncserver systemd service enabled and started"
+  systemd:
+    name: "w0vncserver.service"
+    daemon_reload: "yes"
+    enabled: "yes"
+    state: "started"
