@@ -73,6 +73,8 @@
       "<('GNOME', uint32 1, <(int64 1788983495954244, int64 1788983495954244, uint32 3, false, [(uint32 0, uint32 1, <'RHT:QEMU Monitor:0x00000000'>)])>)>"
   become: true
   become_user: "{{ vnc_server_user }}"
+  environment:
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[vnc_server_user][1] }}/bus"
 
 - name: "systemd unit file templated"
   ansible.builtin.template:
