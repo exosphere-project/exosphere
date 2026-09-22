@@ -78,14 +78,30 @@
   environment:
     DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[vnc_server_user][1] }}/bus"
 
-- name: "systemd unit file templated"
-  ansible.builtin.template:
-    src: "ubuntu-26-w0vncserver.service.j2"
-    dest: "/etc/systemd/system/w0vncserver.service"
+- name: "user systemd config directory created"
+  ansible.builtin.file:
+    path: "/home/{{ vnc_server_user }}/.config/systemd/user"
+    state: directory
+    owner: "{{ vnc_server_user }}"
+    group: "{{ vnc_server_user }}"
+    mode: "0755"
+
+- name: "user systemd service file copied"
+  ansible.builtin.copy:
+    src: "w0vncserver.service"
+    dest: "/home/{{ vnc_server_user }}/.config/systemd/user/w0vncserver.service"
+    owner: "{{ vnc_server_user }}"
+    group: "{{ vnc_server_user }}"
+    mode: "0644"
 
 - name: "w0vncserver systemd service enabled and started"
-  systemd:
-    name: "w0vncserver.service"
-    daemon_reload: "yes"
-    enabled: "yes"
-    state: "started"
+  ansible.builtin.systemd_service:
+    scope: user
+    name: w0vncserver.service
+    daemon_reload: yes
+    enabled: yes
+    state: started
+  become: true
+  become_user: "{{ vnc_server_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[vnc_server_user][1] }}"

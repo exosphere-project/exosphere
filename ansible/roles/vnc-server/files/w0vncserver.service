@@ -1,0 +1,32 @@
+[Unit]
+Description=TigerVNC Wayland Server
+
+# docker0 must exist and have been configured before starting.
+BindsTo=sys-devices-virtual-net-docker0.device
+After=sys-devices-virtual-net-docker0.device
+
+# Start only as part of the graphical user session.
+After=graphical-session.target
+Requires=graphical-session.target
+
+# We need the desktop portal to be available because w0vncserver
+# uses the Freedesktop ScreenCast/RemoteDesktop portal APIs.
+After=xdg-desktop-portal.service
+Wants=xdg-desktop-portal.service
+
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+
+PIDFile=%h/.vnc/%H%i.pid
+
+ExecStartPre=/bin/sh -c 'ip address show dev docker0 | grep -q 172.17.0.1'
+ExecStart=/usr/bin/w0vncserver -rfbauth %h/.vnc/passwd -rfbport 5901 -QueryConnect=0 -RememberDisplayChoice=always
+
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target
