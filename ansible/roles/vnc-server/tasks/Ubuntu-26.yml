@@ -30,6 +30,9 @@
   delay: 10
   retries: 60
 
+- name: VNC passphrase configured
+  ansible.builtin.include_tasks: passphrase.yml
+
 # w0vncserver proxies a native display instead of using a virtual session
 - name: systemd target set to graphical
   ansible.builtin.command: systemctl set-default graphical.target

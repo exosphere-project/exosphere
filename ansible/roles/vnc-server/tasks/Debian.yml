@@ -1,83 +1,85 @@
 ---
-
 - name: vncserver repository keys added
-  loop: '{{ vncserver_repos }}'
+  loop: "{{ vncserver_repos }}"
   ansible.builtin.get_url:
-    url: '{{ item.key }}'
+    url: "{{ item.key }}"
     dest: /etc/apt/trusted.gpg.d/{{ item.name }}.asc
-    mode: '0644'
+    mode: "0644"
 
-- name: 'vncserver repositories added'
-  loop: '{{ vncserver_repos }}'
+- name: "vncserver repositories added"
+  loop: "{{ vncserver_repos }}"
   apt_repository:
     filename: "{{ item.name }}.list"
-    repo: '{{ item.repo }}'
+    repo: "{{ item.repo }}"
     state: present
   # Adding a repository refreshes the package lists, which needs the APT lock
-  register: 'apt_status'
-  until: 'apt_status is success'
+  register: "apt_status"
+  until: "apt_status is success"
   delay: 10
   retries: 60
 
-- name: 'VNC server packages installed'
+- name: "VNC server packages installed"
   package:
-    name: '{{ vncserver_packages }}'
-    state: 'present'
+    name: "{{ vncserver_packages }}"
+    state: "present"
   # This stuff waits for APT/dpkg lock if unattended upgrades are running
-  register: 'apt_status'
-  until: 'apt_status is success'
+  register: "apt_status"
+  until: "apt_status is success"
   delay: 10
   retries: 60
+
+- name: VNC passphrase configured
+  ansible.builtin.include_tasks: passphrase.yml
 
 - name: "TurboVNC security settings created"
   copy:
-    src: 'turbovncserver-security.conf'
-    dest: '/etc/turbovncserver-security.conf'
-    mode: '0644'
+    src: "turbovncserver-security.conf"
+    dest: "/etc/turbovncserver-security.conf"
+    mode: "0644"
 
-- name: 'vglserver configured'
-  shell: 'vglserver_config -config -s -f +t'
+- name: "vglserver configured"
+  shell: "vglserver_config -config -s -f +t"
 
-- name: 'exouser added to vglusers user group'
+- name: "exouser added to vglusers user group"
   user:
-    name: 'exouser'
-    append: 'yes'
+    name: "exouser"
+    append: "yes"
     groups:
-      - 'vglusers'
+      - "vglusers"
 
 - name: "default VGL_DISPLAY to egl"
   copy:
     dest: /etc/profile.d/99-vgl_display.sh
-    mode: '0644'
+    mode: "0644"
     content: |
       export VGL_DISPLAY=egl
 
-- name: 'system-wide VNC configuration directory created'
+- name: "system-wide VNC configuration directory created"
   file:
-    path: '/etc/vnc'
-    state: 'directory'
+    path: "/etc/vnc"
+    state: "directory"
 
-- name: 'xstartup templated for system'
+- name: "xstartup templated for system"
   template:
-    src: 'debian-xstartup-system.j2'
-    dest: '/etc/vnc/xstartup'
-    mode: 'a+rx'
+    src: "debian-xstartup-system.j2"
+    dest: "/etc/vnc/xstartup"
+    mode: "a+rx"
 
-- name: 'xstartup templated for user'
+- name: "xstartup templated for user"
   template:
-    src: 'xstartup-user.j2'
-    dest: '/home/{{ vnc_server_user }}/.vnc/xstartup'
-    owner: '{{ vnc_server_user }}'
-    mode: 'u+x'
+    src: "xstartup-user.j2"
+    dest: "/home/{{ vnc_server_user }}/.vnc/xstartup"
+    owner: "{{ vnc_server_user }}"
+    mode: "u+x"
 
-- name: 'systemd unit file templated'
+- name: "systemd unit file templated"
   template:
-    src: 'debian-vncserver@.service.j2'
-    dest: '/etc/systemd/system/vncserver@.service'
+    src: "debian-vncserver@.service.j2"
+    dest: "/etc/systemd/system/vncserver@.service"
 
-- name: 'systemd service enabled and started'
+- name: "systemd service enabled and started"
   systemd:
-    name: 'vncserver@1.service'
-    daemon_reload: 'yes'
-    enabled: 'yes'
-    state: 'started'
+    name: "vncserver@1.service"
+    daemon_reload: "yes"
+    enabled: "yes"
+    state: "started"

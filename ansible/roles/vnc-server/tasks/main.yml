@@ -1,6 +1,5 @@
 ---
-
-- name: 'operating system-specific variables imported'
+- name: "operating system-specific variables imported"
   include_vars: "{{ item }}"
   with_first_found:
     - files:
@@ -11,27 +10,17 @@
       paths:
         - "{{ role_path }}/vars"
 
-- name: 'user-specific VNC configuration directory created'
+- name: "user-specific VNC configuration directory created"
   file:
-    path: '/home/{{ vnc_server_user }}/.vnc'
-    state: 'directory'
-    owner: '{{ vnc_server_user }}'
-
-- name: 'VNC passphrase set'
-  shell: 'echo "{{ exouser_passphrase }}" | HOME="/root" vncpasswd -f > /home/{{ vnc_server_user }}/.vnc/passwd'
-  no_log: true
-
-- name: 'permissions set on VNC passphrase file'
-  file:
-    path: '/home/{{ vnc_server_user }}/.vnc/passwd'
-    mode: '600'
-    owner: '{{ vnc_server_user }}'
+    path: "/home/{{ vnc_server_user }}/.vnc"
+    state: "directory"
+    owner: "{{ vnc_server_user }}"
 
 # Fix getting a black screen on the web desktop when the console session was enabled
-- name: 'Set the default target to multi-user'
+- name: "Set the default target to multi-user"
   command: systemctl set-default multi-user.target
 
-- name: 'operating system specific tasks imported'
+- name: "operating system specific tasks imported"
   include_tasks: "{{ item }}"
   with_first_found:
     - files:

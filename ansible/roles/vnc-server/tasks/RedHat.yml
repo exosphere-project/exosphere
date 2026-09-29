@@ -1,63 +1,65 @@
 ---
-
 - name: "vncserver repositories added"
   loop: "{{ vncserver_repos }}"
   ansible.builtin.get_url:
-    url: '{{ item.repo }}'
-    dest: '/etc/yum.repos.d/{{ item.name }}.repo'
+    url: "{{ item.repo }}"
+    dest: "/etc/yum.repos.d/{{ item.name }}.repo"
 
-- name: 'VNC server packages installed'
-  loop: '{{ vncserver_packages }}'
+- name: "VNC server packages installed"
+  loop: "{{ vncserver_packages }}"
   package:
-    name: '{{ item }}'
-    state: 'present'
+    name: "{{ item }}"
+    state: "present"
+
+- name: VNC passphrase configured
+  ansible.builtin.include_tasks: passphrase.yml
 
 - name: "TurboVNC security settings created"
   copy:
-    src: 'turbovncserver-security.conf'
-    dest: '/etc/turbovncserver-security.conf'
-    mode: '0644'
+    src: "turbovncserver-security.conf"
+    dest: "/etc/turbovncserver-security.conf"
+    mode: "0644"
 
-- name: 'vglserver configured'
-  shell: 'vglserver_config -config -s -f +t'
+- name: "vglserver configured"
+  shell: "vglserver_config -config -s -f +t"
 
-- name: 'exouser added to vglusers user group'
+- name: "exouser added to vglusers user group"
   user:
-    name: 'exouser'
-    append: 'yes'
+    name: "exouser"
+    append: "yes"
     groups:
-      - 'vglusers'
+      - "vglusers"
 
 - name: "default VGL_DISPLAY to egl"
   copy:
     dest: /etc/profile.d/99-vgl_display.sh
-    mode: '0644'
+    mode: "0644"
     content: |
       export VGL_DISPLAY=egl
 
-- name: 'SELinux context restored for .vnc directory'
-  command: 'restorecon -RFv /home/{{ vnc_server_user }}/.vnc'
+- name: "SELinux context restored for .vnc directory"
+  command: "restorecon -RFv /home/{{ vnc_server_user }}/.vnc"
 
-- name: 'systemd unit file templated'
+- name: "systemd unit file templated"
   template:
-    src: 'redhat-vncserver@.service.j2'
-    dest: '/etc/systemd/system/vncserver@.service'
+    src: "redhat-vncserver@.service.j2"
+    dest: "/etc/systemd/system/vncserver@.service"
 
 # https://gitlab.com/exosphere/exosphere/-/issues/1034
-- name: 'SELinux set to permissive (so that we can add firewall rules)'
+- name: "SELinux set to permissive (so that we can add firewall rules)"
   shell: setenforce 0
 
-- name: 'firewall rules added for VNC port 5901'
+- name: "firewall rules added for VNC port 5901"
   shell: |
     firewall-cmd --permanent --zone=public --add-port=5901/tcp
     firewall-cmd --reload
 
-- name: 'SELinux set back to enforcing'
+- name: "SELinux set back to enforcing"
   shell: setenforce 1
 
-- name: 'systemd service enabled and started'
+- name: "systemd service enabled and started"
   systemd:
-    name: 'vncserver@1.service'
-    daemon_reload: 'yes'
-    enabled: 'yes'
-    state: 'started'
+    name: "vncserver@1.service"
+    daemon_reload: "yes"
+    enabled: "yes"
+    state: "started"
