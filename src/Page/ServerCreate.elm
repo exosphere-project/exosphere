@@ -1,5 +1,6 @@
-module Page.ServerCreate exposing (Model, Msg(..), init, update, view)
+module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, update, view, withFormDefault, withFormDefaults)
 
+import Dict exposing (Dict)
 import Element
 import Element.Background as Background
 import Element.Border as Border
@@ -80,6 +81,7 @@ type Msg
     | GotVolSizeTextInput (Maybe NumericTextInput)
     | GotUserDataTemplate String
     | GotNetworks
+    | GotFlavors
     | GotNetworkUuid (Maybe OSTypes.NetworkUuid)
     | GotAutoAllocatedNetwork OSTypes.NetworkUuid
     | GotShowAdvancedOptions Bool
@@ -100,8 +102,16 @@ type Msg
     | NoOp
 
 
-init : View.Types.Context -> Project -> OSTypes.ImageUuid -> String -> Maybe (List OSTypes.FlavorId) -> Maybe Bool -> Model
-init context project imageUuid imageName restrictFlavorIds deployGuacamole =
+init : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
+init context project params =
+    initialForm context project params
+        |> withFormDefaults
+        |> applyFormFields (RDPP.toMaybe project.flavors) params.formFields
+        |> enforceQuotaCompliance context project
+
+
+initialForm : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
+initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGuacamole } =
     { serverName = ""
     , imageUuid = imageUuid
     , imageName = imageName
@@ -136,6 +146,320 @@ init context project imageUuid imageName restrictFlavorIds deployGuacamole =
     , showFormInvalidToggleTip = False
     , createServerAttempted = False
     , randomServerName = ""
+    , requestedFlavorId = Nothing
+    , defaultFormFields = Dict.empty
+    }
+
+
+routeParams : Model -> Route.ServerCreateParams
+routeParams model =
+    { imageUuid = model.imageUuid
+    , imageName = model.imageName
+    , restrictFlavorIds = model.restrictFlavorIds
+    , deployGuacamole = model.deployGuacamole
+    , formFields = formFields model
+    }
+
+
+{-| The fields that differ from the form as it first opened, as the page URL carries them. A field
+emptied where it first held a value is written as an empty value.
+-}
+formFields : Model -> Dict String String
+formFields model =
+    formFieldCodecs
+        |> List.filterMap
+            (\codec ->
+                let
+                    value =
+                        codec.encode model
+                in
+                if value == Dict.get codec.key model.defaultFormFields then
+                    Nothing
+
+                else
+                    Just ( codec.key, Maybe.withDefault "" value )
+            )
+        |> Dict.fromList
+
+
+{-| Record the form as it stands as the defaults that `formFields` leaves out of the URL.
+-}
+withFormDefaults : Model -> Model
+withFormDefaults model =
+    { model | defaultFormFields = encodeFormFields model }
+
+
+{-| Record the value the page has just chosen for a field, such as a network once networks load, as
+that field's default, so the page's own choice stays out of the URL as it would had it been made at
+`init`.
+-}
+withFormDefault : String -> Model -> Model
+withFormDefault key model =
+    { model
+        | defaultFormFields =
+            Dict.update key (\_ -> Dict.get key (encodeFormFields model)) model.defaultFormFields
+    }
+
+
+encodeFormFields : Model -> Dict String String
+encodeFormFields model =
+    formFieldCodecs
+        |> List.filterMap (\codec -> codec.encode model |> Maybe.map (Tuple.pair codec.key))
+        |> Dict.fromList
+
+
+{-| Apply form fields from the page URL. Each value is a request: a count or option the form cannot
+read leaves the field as it was, and a flavor waits in `requestedFlavorId` until the project's flavors
+load, then falls back to the default if the form does not offer it. A network, key, security group or
+floating IP is taken as given, even one the project lacks, for OpenStack to reject on create.
+
+TODO: Revalidate the form as the project's networks, keys, security groups and floating IPs arrive:
+flag a value from the URL that the project lacks and block Create, rather than leaving OpenStack to
+reject each instance.
+
+-}
+applyFormFields : Maybe (List OSTypes.Flavor) -> Dict String String -> Model -> Model
+applyFormFields maybeFlavors fields model =
+    List.foldl
+        (\codec model_ ->
+            case Dict.get codec.key fields of
+                Just value ->
+                    codec.decode maybeFlavors value model_
+
+                Nothing ->
+                    model_
+        )
+        model
+        formFieldCodecs
+        |> revalidateWorkflowInput
+
+
+revalidateWorkflowInput : Model -> Model
+revalidateWorkflowInput model =
+    if model.includeWorkflow then
+        { model
+            | workflowInputIsValid =
+                Just (workflowInputIsValid ( model.workflowInputRepository, model.workflowInputReference, model.workflowInputPath ))
+        }
+
+    else
+        model
+
+
+type alias FormFieldCodec =
+    { key : String
+    , encode : Model -> Maybe String
+    , decode : Maybe (List OSTypes.Flavor) -> String -> Model -> Model
+    }
+
+
+{-| Every form field the page URL carries.
+
+Cloud-init user data and writing OpenStack credentials to the instance are deliberately left out:
+a link that set them could run arbitrary code on the new instance, or send the user's credentials
+elsewhere.
+
+TODO: Carry them only with a design that makes the user review the values a link supplied, such as a
+notice on arrival asking them to check the boot script, and that credentials will be written to the
+instance, before they create it.
+
+-}
+formFieldCodecs : List FormFieldCodec
+formFieldCodecs =
+    [ { key = "name"
+      , encode = \model -> Just model.serverName
+      , decode = \_ value model -> { model | serverName = value }
+      }
+    , { key = "count"
+      , encode = \model -> Just (String.fromInt model.count)
+      , decode =
+            \_ value model ->
+                case String.toInt value of
+                    Just count ->
+                        if count >= 1 then
+                            { model | count = count }
+
+                        else
+                            model
+
+                    Nothing ->
+                        model
+      }
+    , { key = "flavor"
+      , encode =
+            \model ->
+                case ( model.requestedFlavorId, model.selectedFlavor ) of
+                    ( Just flavorId, _ ) ->
+                        Just flavorId
+
+                    ( Nothing, WithSelectedFlavor flavor ) ->
+                        Just flavor.id
+
+                    ( Nothing, DefaultFlavorSelection ) ->
+                        Nothing
+      , decode =
+            \maybeFlavors value model ->
+                case ( value, maybeFlavors ) of
+                    ( "", _ ) ->
+                        { model | selectedFlavor = DefaultFlavorSelection, requestedFlavorId = Nothing }
+
+                    ( _, Just flavors ) ->
+                        resolveRequestedFlavor flavors value model
+
+                    ( _, Nothing ) ->
+                        { model | requestedFlavorId = Just value }
+      }
+    , { key = {- @nonlocalized -} "volume"
+      , encode =
+            \model ->
+                model.volSizeTextInput
+                    |> Maybe.map
+                        (\volSize ->
+                            case volSize of
+                                ValidNumericTextInput size ->
+                                    String.fromInt size
+
+                                InvalidNumericTextInput text ->
+                                    text
+
+                                BlankNumericTextInput ->
+                                    ""
+                        )
+      , decode =
+            \_ value model ->
+                { model
+                    | volSizeTextInput =
+                        Just
+                            (case ( String.toInt value, value ) of
+                                ( Just size, _ ) ->
+                                    ValidNumericTextInput size
+
+                                ( Nothing, "" ) ->
+                                    BlankNumericTextInput
+
+                                ( Nothing, _ ) ->
+                                    InvalidNumericTextInput value
+                            )
+                }
+      }
+    , { key = "network"
+      , encode = .networkUuid
+      , decode = \_ value model -> { model | networkUuid = nonEmpty value }
+      }
+    , { key = "floatingip"
+      , encode =
+            \model ->
+                Just
+                    (case model.floatingIpCreationOption of
+                        Automatic ->
+                            "auto"
+
+                        DoNotUseFloatingIp ->
+                            "none"
+
+                        UseFloatingIp CreateNewFloatingIp _ ->
+                            "new"
+
+                        UseFloatingIp (UseExistingFloatingIp ipUuid) _ ->
+                            ipUuid
+                    )
+      , decode =
+            \_ value model ->
+                case value of
+                    "" ->
+                        model
+
+                    "auto" ->
+                        { model | floatingIpCreationOption = Automatic }
+
+                    "none" ->
+                        { model | floatingIpCreationOption = DoNotUseFloatingIp }
+
+                    "new" ->
+                        { model | floatingIpCreationOption = UseFloatingIp CreateNewFloatingIp Unknown }
+
+                    ipUuid ->
+                        { model | floatingIpCreationOption = UseFloatingIp (UseExistingFloatingIp ipUuid) Unknown }
+      }
+    , { key = "keypair"
+      , encode = .keypairName
+      , decode = \_ value model -> { model | keypairName = nonEmpty value }
+      }
+    , { key = "securitygroup"
+      , encode = .securityGroupUuid
+      , decode = \_ value model -> { model | securityGroupUuid = nonEmpty value }
+      }
+    , boolFormField "desktop" .deployDesktopEnvironment (\value model -> { model | deployDesktopEnvironment = value })
+    , boolFormField "osupdates" .installOperatingSystemUpdates (\value model -> { model | installOperatingSystemUpdates = value })
+    , boolFormField "advanced" .showAdvancedOptions (\value model -> { model | showAdvancedOptions = value })
+    , { key = "workflow"
+      , encode =
+            \model ->
+                if model.includeWorkflow then
+                    Just model.workflowInputRepository
+
+                else
+                    Nothing
+      , decode = \_ value model -> { model | includeWorkflow = True, workflowInputRepository = value }
+      }
+    , { key = "workflowref"
+      , encode = \model -> nonEmpty model.workflowInputReference
+      , decode = \_ value model -> { model | workflowInputReference = value }
+      }
+    , { key = "workflowpath"
+      , encode = \model -> nonEmpty model.workflowInputPath
+      , decode = \_ value model -> { model | workflowInputPath = value }
+      }
+    ]
+
+
+boolFormField : String -> (Model -> Bool) -> (Bool -> Model -> Model) -> FormFieldCodec
+boolFormField key get set =
+    { key = key
+    , encode =
+        \model ->
+            Just
+                (if get model then
+                    "true"
+
+                 else
+                    "false"
+                )
+    , decode =
+        \_ value model ->
+            case value of
+                "true" ->
+                    set True model
+
+                "false" ->
+                    set False model
+
+                _ ->
+                    model
+    }
+
+
+nonEmpty : String -> Maybe String
+nonEmpty value =
+    if String.isEmpty value then
+        Nothing
+
+    else
+        Just value
+
+
+{-| A flavor this form does not offer, or one that no longer exists, falls back to the default.
+-}
+resolveRequestedFlavor : List OSTypes.Flavor -> OSTypes.FlavorId -> Model -> Model
+resolveRequestedFlavor flavors flavorId model =
+    { model
+        | selectedFlavor =
+            getAllowedFlavors model flavors
+                |> List.filter (\flavor -> flavor.id == flavorId)
+                |> List.head
+                |> Maybe.map WithSelectedFlavor
+                |> Maybe.withDefault DefaultFlavorSelection
+        , requestedFlavorId = Nothing
     }
 
 
@@ -216,7 +540,28 @@ getAllowedFlavors model projectFlavors =
 
 
 update : Msg -> SharedModel -> Project -> Model -> ( Model, Cmd Msg, SharedMsg.SharedMsg )
-update msg { viewContext } project model =
+update msg sharedModel project model =
+    let
+        ( newModel, cmd, sharedMsg ) =
+            updateForm msg sharedModel project model
+    in
+    ( newModel
+    , if routeParams newModel == routeParams model then
+        cmd
+
+      else
+        Cmd.batch
+            [ cmd
+            , Route.replaceUrl sharedModel.viewContext <|
+                Route.ProjectRoute (GetterSetters.projectIdentifier project) <|
+                    Route.ServerCreate (routeParams newModel)
+            ]
+    , sharedMsg
+    )
+
+
+updateForm : Msg -> SharedModel -> Project -> Model -> ( Model, Cmd Msg, SharedMsg.SharedMsg )
+updateForm msg { viewContext } project model =
     case msg of
         GotRandomServerName name ->
             ( { model | randomServerName = name, serverName = name }, Cmd.none, SharedMsg.NoOp )
@@ -263,7 +608,7 @@ update msg { viewContext } project model =
             if model.networkUuid == Nothing then
                 case Helpers.newServerNetworkOptions project of
                     AutoSelectedNetwork netUuid ->
-                        ( { model | networkUuid = Just netUuid }, Cmd.none, SharedMsg.NoOp )
+                        ( withFormDefault "network" { model | networkUuid = Just netUuid }, Cmd.none, SharedMsg.NoOp )
 
                     _ ->
                         ( model, Cmd.none, SharedMsg.NoOp )
@@ -271,21 +616,27 @@ update msg { viewContext } project model =
             else
                 ( model, Cmd.none, SharedMsg.NoOp )
 
+        GotFlavors ->
+            -- SharedModel just updated with new flavors, so a flavor the page URL asked for can be found.
+            case ( model.requestedFlavorId, RDPP.toMaybe project.flavors ) of
+                ( Just flavorId, Just flavors ) ->
+                    ( enforceQuotaCompliance viewContext project (resolveRequestedFlavor flavors flavorId model)
+                    , Cmd.none
+                    , SharedMsg.NoOp
+                    )
+
+                _ ->
+                    ( model, Cmd.none, SharedMsg.NoOp )
+
         GotNetworkUuid maybeNetworkUuid ->
             ( { model | networkUuid = maybeNetworkUuid }, Cmd.none, SharedMsg.NoOp )
 
         GotAutoAllocatedNetwork autoAllocatedNetworkUuid ->
-            ( { model
-                | networkUuid =
-                    if model.networkUuid == Nothing then
-                        Just autoAllocatedNetworkUuid
+            if model.networkUuid == Nothing then
+                ( withFormDefault "network" { model | networkUuid = Just autoAllocatedNetworkUuid }, Cmd.none, SharedMsg.NoOp )
 
-                    else
-                        model.networkUuid
-              }
-            , Cmd.none
-            , SharedMsg.NoOp
-            )
+            else
+                ( model, Cmd.none, SharedMsg.NoOp )
 
         GotShowAdvancedOptions showAdvancedOptions ->
             ( { model | showAdvancedOptions = showAdvancedOptions }, Cmd.none, SharedMsg.NoOp )
@@ -306,7 +657,7 @@ update msg { viewContext } project model =
                             |> List.head
                             |> Maybe.map .uuid
                 in
-                ( { model | securityGroupUuid = defaultSecurityGroupUuid }, Cmd.none, SharedMsg.NoOp )
+                ( withFormDefault "securitygroup" { model | securityGroupUuid = defaultSecurityGroupUuid }, Cmd.none, SharedMsg.NoOp )
 
             else
                 ( model, Cmd.none, SharedMsg.NoOp )

@@ -49,6 +49,28 @@ filteredListQuery =
     }
 
 
+serverCreate : OSTypes.ImageUuid -> String -> Maybe (List OSTypes.FlavorId) -> Maybe Bool -> Route.ProjectRouteConstructor
+serverCreate imageUuid imageName restrictFlavorIds deployGuacamole =
+    Route.ServerCreate
+        { imageUuid = imageUuid
+        , imageName = imageName
+        , restrictFlavorIds = restrictFlavorIds
+        , deployGuacamole = deployGuacamole
+        , formFields = Dict.empty
+        }
+
+
+serverCreateWithForm : Route.ProjectRouteConstructor
+serverCreateWithForm =
+    Route.ServerCreate
+        { imageUuid = "img-1"
+        , imageName = "Ubuntu"
+        , restrictFlavorIds = Nothing
+        , deployGuacamole = Just True
+        , formFields = Dict.fromList [ ( "count", "2" ), ( "flavor", "f-big" ), ( "keypair", "" ), ( "name", "web 1+" ) ]
+        }
+
+
 volumeAttachment : OSTypes.VolumeAttachment
 volumeAttachment =
     { volumeUuid = "vol-1"
@@ -97,9 +119,10 @@ losslessProjectConstructors =
     , ( "ObjectStorageContainerDetail, name and prefix with a backslash", Route.ObjectStorageContainerDetail "back\\slash" (Just "dir\\sub/") )
     , ( "SecurityGroupDetail", Route.SecurityGroupDetail "sg-1" )
     , ( "SecurityGroupList", Route.SecurityGroupList )
-    , ( "ServerCreate with restricted flavors and Guacamole", Route.ServerCreate "img-1" "My Image+1 & co" (Just [ "f1", "f2" ]) (Just True) )
-    , ( "ServerCreate without Guacamole", Route.ServerCreate "img-1" "Ubuntu" Nothing (Just False) )
-    , ( "ServerCreate with defaults", Route.ServerCreate "img-1" "Ubuntu" Nothing Nothing )
+    , ( "ServerCreate with restricted flavors and Guacamole", serverCreate "img-1" "My Image+1 & co" (Just [ "f1", "f2" ]) (Just True) )
+    , ( "ServerCreate without Guacamole", serverCreate "img-1" "Ubuntu" Nothing (Just False) )
+    , ( "ServerCreate with defaults", serverCreate "img-1" "Ubuntu" Nothing Nothing )
+    , ( "ServerCreate with form fields", serverCreateWithForm )
     , ( "ServerCreateImage with a name", Route.ServerCreateImage "srv-1" (Just "snap shot") )
     , ( "ServerCreateImage with an empty name", Route.ServerCreateImage "srv-1" (Just "") )
     , ( "ServerConsoleLog", Route.ServerConsoleLog "srv-1" )
@@ -231,8 +254,8 @@ lossyRouteSuite =
               , expected = Just (projectRoute (Route.ServerCreateImage "srv-1" (Just "")))
               }
             , { description = "ServerCreate restricted to no flavors comes back restricted to one empty flavor ID"
-              , route = projectRoute (Route.ServerCreate "img-1" "Ubuntu" (Just []) Nothing)
-              , expected = Just (projectRoute (Route.ServerCreate "img-1" "Ubuntu" (Just [ "" ]) Nothing))
+              , route = projectRoute (serverCreate "img-1" "Ubuntu" (Just []) Nothing)
+              , expected = Just (projectRoute (serverCreate "img-1" "Ubuntu" (Just [ "" ]) Nothing))
               }
             , { description = "ObjectStorageContainerDetail with an empty prefix comes back without one"
               , route = projectRoute (Route.ObjectStorageContainerDetail "photos" (Just ""))
@@ -303,19 +326,35 @@ toUrlSuite =
             , ( Nothing, projectRoute (Route.SecurityGroupDetail "sg-1"), "/projects/proj-1/securitygroups/sg-1" )
             , ( Nothing, projectRoute Route.SecurityGroupList, "/projects/proj-1/securitygroups" )
             , ( Nothing
+              , projectRoute serverCreateWithForm
+              , "/projects/proj-1/createserver?count=2&deployguac=justtrue&flavor=f-big&imagename=Ubuntu&imageuuid=img-1&keypair&name=web+1%2B&restrictflavorids=false"
+              )
+            , ( Nothing
+              , projectRoute
+                    (Route.ServerCreate
+                        { imageUuid = "img-1"
+                        , imageName = "Ubuntu"
+                        , restrictFlavorIds = Nothing
+                        , deployGuacamole = Nothing
+                        , formFields = Dict.fromList [ ( "imageuuid", "other" ), ( "name", "web" ) ]
+                        }
+                    )
+              , "/projects/proj-1/createserver?deployguac=nothing&imagename=Ubuntu&imageuuid=img-1&name=web&restrictflavorids=false"
+              )
+            , ( Nothing
               , projectRoute (Route.ServerList filteredListQuery)
               , "/projects/proj-1/servers?creator&q=web+1%2Bé&status=Active&status=Shelved"
               )
             , ( Nothing
-              , projectRoute (Route.ServerCreate "img-1" "My Image+1" (Just [ "f1", "f2" ]) (Just True))
+              , projectRoute (serverCreate "img-1" "My Image+1" (Just [ "f1", "f2" ]) (Just True))
               , "/projects/proj-1/createserver?deployguac=justtrue&imagename=My+Image%2B1&imageuuid=img-1&restrictflavorids=true@f1@f2"
               )
             , ( Nothing
-              , projectRoute (Route.ServerCreate "img-1" "Ubuntu" Nothing (Just False))
+              , projectRoute (serverCreate "img-1" "Ubuntu" Nothing (Just False))
               , "/projects/proj-1/createserver?deployguac=justfalse&imagename=Ubuntu&imageuuid=img-1&restrictflavorids=false"
               )
             , ( Nothing
-              , projectRoute (Route.ServerCreate "img-1" "Ubuntu" Nothing Nothing)
+              , projectRoute (serverCreate "img-1" "Ubuntu" Nothing Nothing)
               , "/projects/proj-1/createserver?deployguac=nothing&imagename=Ubuntu&imageuuid=img-1&restrictflavorids=false"
               )
             , ( Nothing, projectRoute (Route.ServerCreateImage "srv-1" (Just "snap shot")), "/projects/proj-1/servers/srv-1/image?name=snap+shot" )
@@ -413,15 +452,15 @@ parseSuite =
               }
             , { description = "create server without query params"
               , path = "/projects/proj-1/createserver"
-              , expected = Just (projectRoute (Route.ServerCreate "" "" Nothing Nothing))
+              , expected = Just (projectRoute (serverCreate "" "" Nothing Nothing))
               }
             , { description = "create server with an unknown deployguac value"
               , path = "/projects/proj-1/createserver?imageuuid=img-1&imagename=Ubuntu&restrictflavorids=false&deployguac=maybe"
-              , expected = Just (projectRoute (Route.ServerCreate "img-1" "Ubuntu" Nothing Nothing))
+              , expected = Just (projectRoute (serverCreate "img-1" "Ubuntu" Nothing Nothing))
               }
             , { description = "create server with unencoded '@' between flavor IDs"
               , path = "/projects/proj-1/createserver?imageuuid=img-1&imagename=Ubuntu&restrictflavorids=true@f1@f2&deployguac=nothing"
-              , expected = Just (projectRoute (Route.ServerCreate "img-1" "Ubuntu" (Just [ "f1", "f2" ]) Nothing))
+              , expected = Just (projectRoute (serverCreate "img-1" "Ubuntu" (Just [ "f1", "f2" ]) Nothing))
               }
             , { description = "mount instructions without query params"
               , path = "/projects/proj-1/attachvolinstructions"
@@ -439,6 +478,21 @@ parseSuite =
                             (Route.ServerList
                                 { search = "web"
                                 , filters = Dict.fromList [ ( "creator", [ "" ] ), ( "status", [ "Shelved", "Active" ] ) ]
+                                }
+                            )
+                        )
+              }
+            , { description = "create server form fields beside the four fixed parameters"
+              , path = "/projects/proj-1/createserver?name=web&imageuuid=img-1&count=2&deployguac=justfalse&keypair"
+              , expected =
+                    Just
+                        (projectRoute
+                            (Route.ServerCreate
+                                { imageUuid = "img-1"
+                                , imageName = ""
+                                , restrictFlavorIds = Nothing
+                                , deployGuacamole = Just False
+                                , formFields = Dict.fromList [ ( "count", "2" ), ( "keypair", "" ), ( "name", "web" ) ]
                                 }
                             )
                         )
@@ -500,13 +554,13 @@ earlierUrlFormSuite =
               , projectRoute (Route.ObjectStorageContainerDetail "my #1 café" (Just "a/b c/"))
               )
             , ( "/projects/proj-1/createserver?imageuuid=img-1&imagename=My%20Image%2B1&restrictflavorids=true%40f1%40f2&deployguac=justtrue"
-              , projectRoute (Route.ServerCreate "img-1" "My Image+1" (Just [ "f1", "f2" ]) (Just True))
+              , projectRoute (serverCreate "img-1" "My Image+1" (Just [ "f1", "f2" ]) (Just True))
               )
             , ( "/projects/proj-1/createserver?imageuuid=img-1&imagename=Ubuntu&restrictflavorids=false&deployguac=justfalse"
-              , projectRoute (Route.ServerCreate "img-1" "Ubuntu" Nothing (Just False))
+              , projectRoute (serverCreate "img-1" "Ubuntu" Nothing (Just False))
               )
             , ( "/projects/proj-1/createserver?imageuuid=img-1&imagename=Ubuntu&restrictflavorids=false&deployguac=nothing"
-              , projectRoute (Route.ServerCreate "img-1" "Ubuntu" Nothing Nothing)
+              , projectRoute (serverCreate "img-1" "Ubuntu" Nothing Nothing)
               )
             , ( "/projects/proj-1/servers/srv-1/image?name=snap%20shot", projectRoute (Route.ServerCreateImage "srv-1" (Just "snap shot")) )
             , ( "/projects/proj-1/servers/srv-1/image?name=", projectRoute (Route.ServerCreateImage "srv-1" (Just "")) )
@@ -604,11 +658,12 @@ analyticsUrlSuite =
             , ( Nothing, Route.SelectProjectRegions keystoneUrl "proj-1", "/selectprojectregions" )
             , ( Nothing, Route.LoadingUnscopedProjects "token-1", "/loadingprojs" )
             , ( Nothing, Route.MessageLog True, "/msglog" )
+            , ( Nothing, projectRoute serverCreateWithForm, "/projects/:project/createserver" )
             , ( Just "exosphere", projectRoute (Route.ServerList filteredListQuery), "/exosphere/projects/:project/servers" )
             ]
 
         identifyingFixtures =
-            [ "proj-1", "srv-1", "vol-1", "ip-1", "sg-1", "share-1", "img-1", "att-1", "f1", "f2", "photos", "café", "données", "dossier", "my #1", "literal", "back", "keystone.example", "token-1", "alice", "secret", "Default", "Ubuntu", "My Image", "snap", "sdb", "web", "Shelved" ]
+            [ "proj-1", "srv-1", "vol-1", "ip-1", "sg-1", "share-1", "img-1", "att-1", "f1", "f2", "photos", "café", "données", "dossier", "my #1", "literal", "back", "keystone.example", "token-1", "alice", "secret", "Default", "Ubuntu", "My Image", "snap", "sdb", "web", "Shelved", "f-big" ]
 
         lossyRoutes =
             [ ( "LoadingUnscopedProjects", Route.LoadingUnscopedProjects "token-1" )

@@ -1,5 +1,6 @@
 module State.Navigation exposing (Navigation(..), classify, viewStateToRoute)
 
+import Page.ServerCreate
 import Page.ServerList
 import Route
 import State.LoginChain
@@ -51,6 +52,9 @@ viewStateToRoute viewState =
                 case projectViewConstructor of
                     FloatingIpAssign model ->
                         Just (Route.FloatingIpAssign model.ipUuid model.serverUuid)
+
+                    ServerCreate model ->
+                        Just (Route.ServerCreate (Page.ServerCreate.routeParams model))
 
                     ServerCreateImage model ->
                         Just (Route.ServerCreateImage model.serverUuid (Just model.imageName))

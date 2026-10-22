@@ -334,12 +334,14 @@ imageView model context project imageRecord =
                         serverCreationRoute =
                             Route.ProjectRoute (GetterSetters.projectIdentifier project) <|
                                 Route.ServerCreate
-                                    imageRecord.image.uuid
-                                    imageRecord.image.name
-                                    Nothing
-                                    (GetterSetters.getUserAppProxyFromContext project context
-                                        |> Maybe.map (\_ -> True)
-                                    )
+                                    { imageUuid = imageRecord.image.uuid
+                                    , imageName = imageRecord.image.name
+                                    , restrictFlavorIds = Nothing
+                                    , deployGuacamole =
+                                        GetterSetters.getUserAppProxyFromContext project context
+                                            |> Maybe.map (\_ -> True)
+                                    , formFields = Dict.empty
+                                    }
                     in
                     Element.link []
                         { url = Route.toUrl context.urlPathPrefix serverCreationRoute

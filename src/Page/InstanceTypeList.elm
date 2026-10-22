@@ -69,12 +69,14 @@ view context project instanceTypes =
                         chooseRoute =
                             Route.ProjectRoute (GetterSetters.projectIdentifier project) <|
                                 Route.ServerCreate
-                                    image.uuid
-                                    image.name
-                                    instanceTypeVersion.restrictFlavorIds
-                                    (GetterSetters.getUserAppProxyFromContext project context
-                                        |> Maybe.map (\_ -> True)
-                                    )
+                                    { imageUuid = image.uuid
+                                    , imageName = image.name
+                                    , restrictFlavorIds = instanceTypeVersion.restrictFlavorIds
+                                    , deployGuacamole =
+                                        GetterSetters.getUserAppProxyFromContext project context
+                                            |> Maybe.map (\_ -> True)
+                                    , formFields = Dict.empty
+                                    }
 
                         buttonStyleProto =
                             if instanceTypeVersion.isPrimary then

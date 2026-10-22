@@ -370,4 +370,6 @@ type alias CreateServerPageModel =
     , showFormInvalidToggleTip : Bool
     , createServerAttempted : Bool
     , randomServerName : String
+    , requestedFlavorId : Maybe OSTypes.FlavorId
+    , defaultFormFields : Dict String String
     }

@@ -440,7 +440,7 @@ routeToViewStateModelCmd sharedModel route =
                             , newCmd
                             )
 
-                        Route.ServerCreate imageId imageName maybeRestrictFlavorIds maybeDeployGuac ->
+                        Route.ServerCreate serverCreateParams ->
                             let
                                 cmd : Cmd SharedMsg
                                 cmd =
@@ -459,14 +459,7 @@ routeToViewStateModelCmd sharedModel route =
                             in
                             ( projectViewProto <|
                                 ServerCreate
-                                    (Page.ServerCreate.init
-                                        newSharedModel.viewContext
-                                        project
-                                        imageId
-                                        imageName
-                                        maybeRestrictFlavorIds
-                                        maybeDeployGuac
-                                    )
+                                    (Page.ServerCreate.init newSharedModel.viewContext project serverCreateParams)
                             , newSharedModel
                             , newCmd
                             )

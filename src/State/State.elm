@@ -2404,6 +2404,7 @@ processProjectSpecificMsg outerModel project msg =
                    )
                 |> mapToOuterMsg
                 |> mapToOuterModel outerModel
+                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavors))
 
         ReceiveKeypairs errorContext result ->
             case result of
