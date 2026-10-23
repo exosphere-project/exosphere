@@ -107,7 +107,6 @@ init context project params =
     initialForm context project params
         |> withFormDefaults
         |> applyFormFields (RDPP.toMaybe project.flavors) params.formFields
-        |> enforceQuotaCompliance context project
 
 
 initialForm : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
@@ -620,10 +619,7 @@ updateForm msg { viewContext } project model =
             -- SharedModel just updated with new flavors, so a flavor the page URL asked for can be found.
             case ( model.requestedFlavorId, RDPP.toMaybe project.flavors ) of
                 ( Just flavorId, Just flavors ) ->
-                    ( enforceQuotaCompliance viewContext project (resolveRequestedFlavor flavors flavorId model)
-                    , Cmd.none
-                    , SharedMsg.NoOp
-                    )
+                    ( resolveRequestedFlavor flavors flavorId model, Cmd.none, SharedMsg.NoOp )
 
                 _ ->
                     ( model, Cmd.none, SharedMsg.NoOp )
@@ -832,6 +828,31 @@ capacitiesFor context project model flavor computeQuota volumeQuota =
         }
 
 
+{-| The most instances the form offers to create at once. A historical cap (2022) for browser
+responsiveness: creating many at a time made Exosphere slow and unresponsive.
+
+TODO: Revisit this cap, which rests on a performance assumption. Measure where the browser actually
+slows down, or create a batch in one request with Nova's multi-create (`min_count` / `max_count`)
+instead of one request per instance.
+
+-}
+countAvailPerApp : Int
+countAvailPerApp =
+    25
+
+
+{-| The most instances the current selection lets the form create at once. A count above it, asked
+for by the page URL or left behind when limits load or tighten, blocks Create instead of being lowered,
+so the URL keeps asking for what it asked for.
+-}
+maxCreatableCount : View.Types.Context -> Project -> Model -> OSTypes.Flavor -> OSTypes.ComputeQuota -> OSTypes.VolumeQuota -> Int
+maxCreatableCount context project model flavor computeQuota volumeQuota =
+    capacitiesFor context project model flavor computeQuota volumeQuota
+        |> FlavorLimits.maxCount
+        |> Maybe.map (min countAvailPerApp)
+        |> Maybe.withDefault countAvailPerApp
+
+
 view : View.Types.Context -> Project -> Time.Posix -> Model -> Element.Element Msg
 view context project currentTime model =
     let
@@ -943,6 +964,9 @@ view context project currentTime model =
                 hasAvailableResources =
                     List.any identity flavorAvailability
 
+                countExceedsLimits =
+                    model.count > maxCreatableCount context project model flavor computeQuota volumeQuota
+
                 invalidVolSizeTextInput =
                     case model.volSizeTextInput of
                         Just (InvalidNumericTextInput _) ->
@@ -958,6 +982,7 @@ view context project currentTime model =
                     invalidVolSizeTextInput
                         || invalidWorkflowTextInput
                         || selectedFlavorExceedsLimits
+                        || countExceedsLimits
                         || not hasAvailableResources
                         || (compareDiskSize project model |> Helpers.ValidationResult.isInvalid)
 
@@ -1014,11 +1039,19 @@ view context project currentTime model =
                                     else
                                         []
 
+                                invalidCountField =
+                                    if countExceedsLimits then
+                                        [ context.localization.virtualComputer ++ " count" ]
+
+                                    else
+                                        []
+
                                 invalidFormFields =
                                     invalidNameFormField
                                         ++ invalidVolSizeField
                                         ++ invalidWorkflowField
                                         ++ invalidFlavorField
+                                        ++ invalidCountField
                             in
                             ( Nothing, Just invalidFormFields )
 
@@ -1519,9 +1552,8 @@ countPicker context project model computeQuota volumeQuota flavor =
         countAvailPerQuota =
             FlavorLimits.maxCount limits
 
-        -- Exosphere becomes slow and unresponsive in the browser if the user creates too many instances at a time, this prevents that.
-        countAvailPerApp =
-            25
+        maxCount =
+            maxCreatableCount context project model flavor computeQuota volumeQuota
     in
     Element.column [ Element.spacing spacer.px12 ]
         [ Element.row [ Element.spacing spacer.px12 ]
@@ -1617,9 +1649,7 @@ countPicker context project model computeQuota volumeQuota flavor =
                 , label = Input.labelHidden "How many?"
                 , min = 1
                 , max =
-                    countAvailPerQuota
-                        |> Maybe.map (\countAvailPerQuota_ -> min countAvailPerQuota_ countAvailPerApp)
-                        |> Maybe.withDefault countAvailPerApp
+                    maxCount
                         -- A limit with no headroom left yields a capacity of zero,
                         -- which would otherwise put the maximum below the minimum.
                         |> max 1
@@ -1646,6 +1676,30 @@ countPicker context project model computeQuota volumeQuota flavor =
                 Nothing ->
                     Element.none
             ]
+        , if model.count > maxCount then
+            Element.column [ Element.spacing spacer.px8 ]
+                [ invalidMessage context.palette <|
+                    String.join " "
+                        [ "This form asks for"
+                        , humanCount locale model.count
+                        , (context.localization.virtualComputer |> Helpers.String.pluralize) ++ ","
+                        , "but at most"
+                        , humanCount locale maxCount
+                        , "can be created."
+                        ]
+                , if maxCount >= 1 then
+                    Button.default
+                        context.palette
+                        { text = "Use " ++ humanCount locale maxCount
+                        , onPress = Just (GotCount maxCount)
+                        }
+
+                  else
+                    Element.none
+                ]
+
+          else
+            Element.none
         ]
 
 
