@@ -2161,27 +2161,48 @@ networkPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 networkPicker context project model =
     let
         guidance =
-            let
-                networkOptions =
-                    Helpers.newServerNetworkOptions project
+            case ( Helpers.newServerNetworkOptions project, model.networkUuid ) of
+                ( AutoSelectedNetwork chosenUuid, Just networkUuid ) ->
+                    if networkUuid == chosenUuid then
+                        Alert.alert [ Element.padding 0 ]
+                            context.palette
+                            { state = Alert.Info
+                            , showIcon = True
+                            , showContainer = False
+                            , content =
+                                Element.paragraph []
+                                    [ Element.text "Exosphere chose this network for you. Please only change this if you know what you are doing." ]
+                            }
 
-                withTextColor : String -> Element.Element msg
-                withTextColor text =
-                    Element.paragraph
-                        [ Font.color (SH.toElementColor context.palette.danger.textOnNeutralBG) ]
-                        [ Element.text text ]
+                    else
+                        Alert.alert []
+                            context.palette
+                            { state = Alert.Warning
+                            , showIcon = True
+                            , showContainer = True
+                            , content =
+                                Element.paragraph []
+                                    [ Element.text <|
+                                        "This isn't the network Exosphere chose. Make sure the "
+                                            ++ context.localization.virtualComputer
+                                            ++ " can still be reached on it."
+                                    ]
+                            }
 
-                canChoose : Bool
-                canChoose =
-                    networkOptions == ManualNetworkSelection && model.networkUuid == Nothing
-            in
-            withTextColor
-                (if canChoose then
-                    "Please choose a network."
+                ( AutoSelectedNetwork _, Nothing ) ->
+                    invalidMessage context.palette "Please choose a network."
 
-                 else
-                    "Please only change this if you know what you are doing."
-                )
+                ( ManualNetworkSelection, Nothing ) ->
+                    invalidMessage context.palette "Please choose a network."
+
+                ( NoneAvailable, _ ) ->
+                    invalidMessage context.palette <|
+                        "No networks are available. Please contact your "
+                            ++ context.localization.openstackWithOwnKeystone
+                            ++ " administrator."
+
+                _ ->
+                    Element.none
 
         picker =
             let
