@@ -2410,9 +2410,27 @@ keypairPicker context project model =
         ]
 
 
+{-| The security group Create will use: the one chosen, or Exosphere's default when none is chosen or
+the chosen one is not among the project's groups, as the create request itself falls back to.
+-}
+effectiveSecurityGroup : View.Types.Context -> Project -> Model -> Maybe OSTypes.SecurityGroup
+effectiveSecurityGroup context project model =
+    case model.securityGroupUuid |> Maybe.andThen (GetterSetters.securityGroupLookup project) of
+        Just securityGroup ->
+            Just securityGroup
+
+        Nothing ->
+            RDPP.withDefault [] project.securityGroups
+                |> List.filter (isDefaultSecurityGroup context project)
+                |> List.head
+
+
 securityGroupPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 securityGroupPicker context project model =
     let
+        maybeEffectiveSecurityGroup =
+            effectiveSecurityGroup context project model
+
         securityGroupAsOption : OSTypes.SecurityGroup -> Input.Option (Maybe String) Msg
         securityGroupAsOption securityGroup =
             let
@@ -2469,15 +2487,13 @@ securityGroupPicker context project model =
                 { label = Input.labelHidden promptText
                 , onChange = \securityGroupUuid -> GotSecurityGroupUuid <| securityGroupUuid
                 , options = List.map securityGroupAsOption (defaults ++ presets)
-                , selected = Just model.securityGroupUuid
+                , selected = Just (Maybe.map .uuid maybeEffectiveSecurityGroup)
                 }
 
         connectivityWarningView =
             let
                 maybeSecurityGroupRules =
-                    model.securityGroupUuid
-                        |> Maybe.andThen (GetterSetters.securityGroupLookup project)
-                        |> Maybe.map .rules
+                    Maybe.map .rules maybeEffectiveSecurityGroup
 
                 { isConnectivityBroken, connectivityChecks } =
                     VH.isConnectivityBroken context
