@@ -2133,13 +2133,13 @@ skipOperatingSystemUpdatesPicker context model =
             Alert.alert []
                 context.palette
                 { state = Alert.Warning
-                , showIcon = False
+                , showIcon = True
                 , showContainer = True
                 , content =
                     Element.paragraph []
                         [ Element.text <|
                             String.concat
-                                [ "Warning: Skipping operating system updates is a security risk, especially when launching "
+                                [ "Skipping operating system updates is a security risk, especially when launching "
                                 , Helpers.String.indefiniteArticle context.localization.virtualComputer
                                 , " "
                                 , context.localization.virtualComputer
