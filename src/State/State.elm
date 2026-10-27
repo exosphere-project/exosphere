@@ -2412,6 +2412,8 @@ processProjectSpecificMsg outerModel project msg =
                     Rest.Nova.receiveKeypairs sharedModel project keypairs
                         |> mapToOuterMsg
                         |> mapToOuterModel outerModel
+                        -- Make the page aware of the shared msg.
+                        |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotKeypairs))
 
                 Err e ->
                     let

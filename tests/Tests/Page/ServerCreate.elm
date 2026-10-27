@@ -58,6 +58,7 @@ untouchedForm =
         , networkUuid = Nothing
         , showAdvancedOptions = False
         , keypairName = Just "my-key"
+        , keypairChosen = False
         , securityGroupUuid = Just "sg-default"
         , deployGuacamole = Just True
         , deployDesktopEnvironment = False
@@ -105,8 +106,8 @@ formFieldsSuite =
                 , ( "no floating IP", { untouchedForm | floatingIpCreationOption = DoNotUseFloatingIp } )
                 , ( "a new floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp CreateNewFloatingIp Unknown } )
                 , ( "an existing floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp (UseExistingFloatingIp "ip-1") Unknown } )
-                , ( "another key", { untouchedForm | keypairName = Just "other-key" } )
-                , ( "no key, where the form chose one", { untouchedForm | keypairName = Nothing } )
+                , ( "another key", { untouchedForm | keypairName = Just "other-key", keypairChosen = True } )
+                , ( "no key, where the form chose one", { untouchedForm | keypairName = Nothing, keypairChosen = True } )
                 , ( "no security group, where the form chose one", { untouchedForm | securityGroupUuid = Nothing } )
                 , ( "desktop environment", { untouchedForm | deployDesktopEnvironment = True } )
                 , ( "skip operating system updates", { untouchedForm | installOperatingSystemUpdates = False } )
@@ -133,6 +134,36 @@ formFieldsSuite =
                 in
                 Expect.equal (Dict.singleton "network" "net-mine")
                     (Page.ServerCreate.formFields { chosenByPage | networkUuid = Just "net-mine" })
+        , describe "a form opened before the project's keys loaded"
+            (let
+                openedBeforeKeys =
+                    Page.ServerCreate.withFormDefaults { untouchedForm | keypairName = Nothing }
+
+                keysArrive =
+                    Page.ServerCreate.withDefaultKeypair (Just "my-key")
+             in
+             [ test "chooses the default key when they arrive, keeping it out of the URL" <|
+                \_ ->
+                    Expect.equal ( Just "my-key", Dict.empty )
+                        (openedBeforeKeys |> keysArrive |> (\model -> ( model.keypairName, Page.ServerCreate.formFields model )))
+             , test "keeps a link's choice of no key, which stays in the URL" <|
+                \_ ->
+                    Expect.equal ( Nothing, Dict.singleton "keypair" "" )
+                        (openedBeforeKeys
+                            |> Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "keypair" "")
+                            |> keysArrive
+                            |> (\model -> ( model.keypairName, Page.ServerCreate.formFields model ))
+                        )
+             , test "keeps a link's key" <|
+                \_ ->
+                    Expect.equal ( Just "other-key", Dict.singleton "keypair" "other-key" )
+                        (openedBeforeKeys
+                            |> Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "keypair" "other-key")
+                            |> keysArrive
+                            |> (\model -> ( model.keypairName, Page.ServerCreate.formFields model ))
+                        )
+             ]
+            )
         , test "a field emptied where the form chose a value is written as an empty value" <|
             \_ ->
                 Expect.equal (Dict.singleton "keypair" "")

@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, update, view, withFormDefault, withFormDefaults)
+module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, update, view, withDefaultKeypair, withFormDefault, withFormDefaults)
 
 import Dict exposing (Dict)
 import Element
@@ -86,6 +86,7 @@ type Msg
     | GotAutoAllocatedNetwork OSTypes.NetworkUuid
     | GotShowAdvancedOptions Bool
     | GotKeypairName (Maybe String)
+    | GotKeypairs
     | GotSecurityGroups (List OSTypes.SecurityGroup)
     | GotSecurityGroupUuid (Maybe OSTypes.SecurityGroupUuid)
     | GotDeployGuacamole (Maybe Bool)
@@ -122,6 +123,7 @@ initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGua
     , networkUuid = Nothing
     , showAdvancedOptions = False
     , keypairName = initialKeypairName project
+    , keypairChosen = False
     , securityGroupUuid =
         case project.securityGroups.data of
             RDPP.DoHave securityGroups _ ->
@@ -382,7 +384,7 @@ formFieldCodecs =
       }
     , { key = "keypair"
       , encode = .keypairName
-      , decode = \_ value model -> { model | keypairName = nonEmpty value }
+      , decode = \_ value model -> { model | keypairName = nonEmpty value, keypairChosen = True }
       }
     , { key = "securitygroup"
       , encode = .securityGroupUuid
@@ -460,6 +462,23 @@ resolveRequestedFlavor flavors flavorId model =
                 |> Maybe.withDefault DefaultFlavorSelection
         , requestedFlavorId = Nothing
     }
+
+
+{-| Record the key the page chooses by default, as the project's keys arrive, and choose it unless the
+page URL or the user already chose a key. A key chosen elsewhere, even None, stays, and stays in the URL
+because it now differs from the default.
+-}
+withDefaultKeypair : Maybe OSTypes.KeypairName -> Model -> Model
+withDefaultKeypair defaultKeypairName model =
+    let
+        withDefault =
+            { model | defaultFormFields = Dict.update "keypair" (\_ -> defaultKeypairName) model.defaultFormFields }
+    in
+    if model.keypairChosen then
+        withDefault
+
+    else
+        { withDefault | keypairName = defaultKeypairName }
 
 
 initialKeypairName : Project -> Maybe OSTypes.KeypairName
@@ -638,7 +657,12 @@ updateForm msg { viewContext } project model =
             ( { model | showAdvancedOptions = showAdvancedOptions }, Cmd.none, SharedMsg.NoOp )
 
         GotKeypairName maybeKeypairName ->
-            ( { model | keypairName = maybeKeypairName }, Cmd.none, SharedMsg.NoOp )
+            ( { model | keypairName = maybeKeypairName, keypairChosen = True }, Cmd.none, SharedMsg.NoOp )
+
+        GotKeypairs ->
+            -- SharedModel just updated with new keys, so the page can choose the default key it could not choose
+            -- if it opened before they loaded.
+            ( withDefaultKeypair (initialKeypairName project) model, Cmd.none, SharedMsg.NoOp )
 
         GotSecurityGroupUuid maybeSecurityGroupUuid ->
             ( { model | securityGroupUuid = maybeSecurityGroupUuid }, Cmd.none, SharedMsg.NoOp )

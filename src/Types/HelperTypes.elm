@@ -356,6 +356,7 @@ type alias CreateServerPageModel =
     , networkUuid : Maybe OSTypes.NetworkUuid
     , showAdvancedOptions : Bool
     , keypairName : Maybe String
+    , keypairChosen : Bool -- True once the page URL or the user chose a key, even None
     , securityGroupUuid : Maybe OSTypes.SecurityGroupUuid
     , deployGuacamole : Maybe Bool -- Nothing when cloud doesn't support Guacamole
     , deployDesktopEnvironment : Bool
