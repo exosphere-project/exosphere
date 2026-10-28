@@ -1,4 +1,4 @@
-module Tests.Page.ServerCreate exposing (formFieldsSuite, ownUrlSuite)
+module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairUploadConfirmationSuite, ownUrlSuite)
 
 import Dict
 import Expect
@@ -59,6 +59,7 @@ untouchedForm =
         , showAdvancedOptions = False
         , keypairName = Just "my-key"
         , keypairChosen = False
+        , uploadedKeypairName = Nothing
         , securityGroupUuid = Just "sg-default"
         , securityGroupFromUrl = False
         , deployGuacamole = Just True
@@ -355,5 +356,24 @@ ownUrlSuite =
                 }
               )
             , ( "a form waiting on a requested flavor", { untouchedForm | requestedFlavorId = Just "f-big" } )
+            , ( "a form confirming a key uploaded on the way here", { untouchedForm | uploadedKeypairName = Just "new-key" } )
             ]
         )
+
+
+keypairUploadConfirmationSuite : Test
+keypairUploadConfirmationSuite =
+    let
+        projectIdentifier =
+            { projectUuid = "proj-1", regionId = Just "RegionOne" }
+    in
+    describe "confirming an SSH key uploaded on the way back to the form"
+        [ test "the form confirms the key" <|
+            \_ ->
+                Expect.equal (ProjectView projectIdentifier (ServerCreate { untouchedForm | uploadedKeypairName = Just "new-key" }))
+                    (State.Navigation.confirmKeypairUpload "new-key" (ProjectView projectIdentifier (ServerCreate untouchedForm)))
+        , test "the confirmation stays out of the URL" <|
+            \_ ->
+                Expect.equal (Page.ServerCreate.routeParams untouchedForm)
+                    (Page.ServerCreate.routeParams { untouchedForm | uploadedKeypairName = Just "new-key" })
+        ]

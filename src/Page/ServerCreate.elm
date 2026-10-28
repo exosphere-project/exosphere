@@ -146,6 +146,7 @@ initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGua
     , showAdvancedOptions = False
     , keypairName = initialKeypairName project
     , keypairChosen = False
+    , uploadedKeypairName = Nothing
     , securityGroupUuid =
         case project.securityGroups.data of
             RDPP.DoHave securityGroups _ ->
@@ -775,7 +776,8 @@ updateForm msg { viewContext } project model =
             ( { model | showAdvancedOptions = showAdvancedOptions }, Cmd.none, SharedMsg.NoOp )
 
         GotKeypairName maybeKeypairName ->
-            ( { model | keypairName = maybeKeypairName, keypairChosen = True }, Cmd.none, SharedMsg.NoOp )
+            -- Drop the upload confirmation, which says the uploaded key is the one chosen
+            ( { model | keypairName = maybeKeypairName, keypairChosen = True, uploadedKeypairName = Nothing }, Cmd.none, SharedMsg.NoOp )
 
         GotKeypairs ->
             -- SharedModel just updated with new keys, so the page can choose the default key it could not choose
@@ -1464,6 +1466,7 @@ view context project currentTime model =
                     |> Helpers.String.toTitleCase
                 ]
             )
+        , uploadedKeypairNotice context model
         , Element.column
             [ -- Keeps form fields from displaying too wide
               Element.width (Element.maximum 600 Element.fill)
@@ -2563,6 +2566,29 @@ keypairPicker context project model =
             }
         , keptOnUploadNotice context model
         ]
+
+
+{-| Confirms a key uploaded on the way here, since the upload page returns straight to this form.
+-}
+uploadedKeypairNotice : View.Types.Context -> Model -> Element.Element Msg
+uploadedKeypairNotice context model =
+    case model.uploadedKeypairName of
+        Just keypairName ->
+            Alert.alert [ Element.width (Element.maximum 600 Element.fill) ]
+                context.palette
+                { state = Alert.Success
+                , showIcon = True
+                , showContainer = True
+                , content =
+                    Element.paragraph []
+                        [ Element.text ("Uploaded " ++ context.localization.pkiPublicKeyForSsh ++ " ")
+                        , Text.strong keypairName
+                        , Element.text (" and chose it for this " ++ context.localization.virtualComputer ++ ".")
+                        ]
+                }
+
+        Nothing ->
+            Element.none
 
 
 {-| Uploading a key goes back to this form through its URL, which leaves out cloud-init user data, the

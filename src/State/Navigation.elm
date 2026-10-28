@@ -1,4 +1,4 @@
-module State.Navigation exposing (Navigation(..), classify, keypairUploadReturn, viewStateToRoute)
+module State.Navigation exposing (Navigation(..), classify, confirmKeypairUpload, keypairUploadReturn, viewStateToRoute)
 
 import OpenStack.Types as OSTypes
 import Page.ServerCreate
@@ -89,6 +89,19 @@ keypairUploadReturn viewState projectIdentifier keypairName =
 
         _ ->
             Nothing
+
+
+{-| The create instance form built for `keypairUploadReturn`'s route, confirming the uploaded key. The
+confirmation lives outside the URL, so the form keeps it through that route's echo and drops it on reload.
+-}
+confirmKeypairUpload : OSTypes.KeypairName -> ViewState -> ViewState
+confirmKeypairUpload keypairName viewState =
+    case viewState of
+        ProjectView projectIdentifier (ServerCreate model) ->
+            ProjectView projectIdentifier (ServerCreate { model | uploadedKeypairName = Just keypairName })
+
+        _ ->
+            viewState
 
 
 isSelectingRegions : ViewState -> Bool

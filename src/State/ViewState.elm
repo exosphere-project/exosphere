@@ -1,5 +1,6 @@
 module State.ViewState exposing
-    ( navigateToPage
+    ( buildPage
+    , navigateToPage
     , viewStateToSupportableItem
     )
 
