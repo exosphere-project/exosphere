@@ -111,7 +111,7 @@ requestAuthToken model project =
 
 authUrlWithPortAndVersion : HelperTypes.Url -> HelperTypes.Url
 authUrlWithPortAndVersion authUrlStr =
-    -- If user does not provide a port and path in OpenStack auth URL then we guess port 5000 and path "/v3"
+    -- If user gives a bare host without a protocol or port then we guess port 5000, and with no path we add "/v3"
     let
         hasProtocol =
             String.startsWith "http://" authUrlStr || String.startsWith "https://" authUrlStr
@@ -135,17 +135,12 @@ authUrlWithPortAndVersion authUrlStr =
         Just authUrl ->
             let
                 port_ =
-                    case authUrl.port_ of
-                        Just _ ->
-                            authUrl.port_
+                    if hasProtocol then
+                        -- A URL with a protocol, as openrc and clouds.yaml files give it, uses the protocol's default port
+                        authUrl.port_
 
-                        Nothing ->
-                            if hasProtocol && authUrl.path /= "" && authUrl.path /= "/" then
-                                -- A full URL, as openrc and clouds.yaml files give it, uses the protocol's default port
-                                Nothing
-
-                            else
-                                Just 5000
+                    else
+                        Just (Maybe.withDefault 5000 authUrl.port_)
 
                 path =
                     case authUrl.path of

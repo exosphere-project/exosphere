@@ -85,16 +85,8 @@ requestUnscopedAuthToken maybeProxyUrl creds =
                 ErrorCrit
                 (Just "Make sure your login credentials including password are correct!")
 
-        retryUrl result =
-            case result of
-                Err err ->
-                    retryOnPort5000 creds.authUrl err.error
-
-                Ok _ ->
-                    Nothing
-
         resultMsg result =
-            case retryUrl result of
+            case retryOnPort5000 creds.authUrl result of
                 Just url ->
                     RequestUnscopedToken { creds | authUrl = url }
 
@@ -108,21 +100,22 @@ requestUnscopedAuthToken maybeProxyUrl creds =
         resultMsg
 
 
-{-| Exosphere used to put port 5000 on any auth URL without a port. A password login that can't
-reach Keystone at a URL without a port tries port 5000 once, so a URL typed for a cloud that serves
-Keystone only there keeps working. An answer from Keystone itself, like a wrong password, gets no retry.
+{-| Exosphere used to put port 5000 on any auth URL without a port. A login that can't reach
+Keystone at a URL without a port tries port 5000 once, so a cloud that serves Keystone only there
+keeps working. An answer from Keystone itself, like a wrong password, gets no retry.
 -}
-retryOnPort5000 : HelperTypes.Url -> Http.Error -> Maybe HelperTypes.Url
-retryOnPort5000 authUrl httpError =
-    Url.fromString authUrl
-        |> Maybe.andThen
-            (\url ->
-                if url.port_ == Nothing && missedKeystone httpError then
-                    Just (Url.toString { url | port_ = Just 5000 })
+retryOnPort5000 : HelperTypes.Url -> Result HttpErrorWithBody a -> Maybe HelperTypes.Url
+retryOnPort5000 authUrl result =
+    case ( result, Url.fromString authUrl ) of
+        ( Err httpError, Just url ) ->
+            if url.port_ == Nothing && missedKeystone httpError.error then
+                Just (Url.toString { url | port_ = Just 5000 })
 
-                else
-                    Nothing
-            )
+            else
+                Nothing
+
+        _ ->
+            Nothing
 
 
 missedKeystone : Http.Error -> Bool

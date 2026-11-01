@@ -1110,8 +1110,18 @@ processSharedMsg sharedMsg outerModel =
                     modelWithoutActiveIntent =
                         { outerModel | sharedModel = { sharedModel | activeLoginIntent = Nothing } }
                 in
-                case result of
-                    Err error ->
+                case ( result, Rest.Keystone.retryOnPort5000 intent.authUrl result ) of
+                    ( _, Just retryUrl ) ->
+                        let
+                            retryIntent =
+                                { intent | authUrl = retryUrl }
+                        in
+                        ( { outerModel | sharedModel = { sharedModel | activeLoginIntent = Just retryIntent } }
+                        , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl generation retryIntent
+                            |> Cmd.map SharedMsg
+                        )
+
+                    ( Err error, Nothing ) ->
                         let
                             errorContext =
                                 ErrorContext
@@ -1131,7 +1141,7 @@ processSharedMsg sharedMsg outerModel =
                             |> mapToOuterModel modelWithoutActiveIntent
                             |> pipelineCmdOuterModelMsg startNextLoginIntent
 
-                    Ok response ->
+                    ( Ok response, Nothing ) ->
                         processSharedMsg
                             (ReceiveProjectScopedToken
                                 intent.authUrl

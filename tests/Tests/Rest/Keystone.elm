@@ -72,9 +72,9 @@ keystoneUrlSuite =
                     |> Expect.equal [ "/v3", "/v3", "/v3", "/v3", "/identity/v3", "/identity/v3", "/v1/identity/v3" ]
         , test "port 5000 is only guessed for a bare host" <|
             \_ ->
-                [ "mycloud.example", "mycloud.example/v3", "https://api.pub1.infomaniak.cloud/identity", "https://js2.jetstream-cloud.org:5000/identity/v3" ]
+                [ "mycloud.example", "mycloud.example/v3", "https://auth.cloud.ovh.us/", "https://api.pub1.infomaniak.cloud/identity", "https://js2.jetstream-cloud.org:5000/identity/v3" ]
                     |> List.map State.Auth.authUrlWithPortAndVersion
-                    |> Expect.equal [ "https://mycloud.example:5000/v3", "https://mycloud.example:5000/v3", "https://api.pub1.infomaniak.cloud/identity", "https://js2.jetstream-cloud.org:5000/identity/v3" ]
+                    |> Expect.equal [ "https://mycloud.example:5000/v3", "https://mycloud.example:5000/v3", "https://auth.cloud.ovh.us/v3", "https://api.pub1.infomaniak.cloud/identity", "https://js2.jetstream-cloud.org:5000/identity/v3" ]
         , test "a login that misses Keystone at a URL without a port retries on port 5000" <|
             \_ ->
                 [ ( "https://mycloud.example/v3", Http.NetworkError )
@@ -82,6 +82,6 @@ keystoneUrlSuite =
                 , ( "https://mycloud.example/v3", Http.BadStatus 401 )
                 , ( "https://mycloud.example:5000/v3", Http.NetworkError )
                 ]
-                    |> List.map (\( authUrl, httpError ) -> Keystone.retryOnPort5000 authUrl httpError)
+                    |> List.map (\( authUrl, httpError ) -> Keystone.retryOnPort5000 authUrl (Err { error = httpError, body = "" }))
                     |> Expect.equal [ Just "https://mycloud.example:5000/v3", Just "https://mycloud.example:5000/v3", Nothing, Nothing ]
         ]
