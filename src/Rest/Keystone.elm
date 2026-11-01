@@ -11,6 +11,7 @@ module Rest.Keystone exposing
     , requestUnscopedAuthToken
     , requestUnscopedProjects
     , requestUnscopedRegions
+    , retryOnPort5000
     )
 
 import Dict
@@ -27,6 +28,7 @@ import Rest.Helpers
         ( expectJsonWithErrorBody
         , idOrName
         , keystoneUrlWithVersion
+        , keystoneV3Path
         , openstackCredentialedRequest
         , proxyifyRequest
         , resultToMsgErrorBody
@@ -82,12 +84,62 @@ requestUnscopedAuthToken maybeProxyUrl creds =
                 "log into OpenStack"
                 ErrorCrit
                 (Just "Make sure your login credentials including password are correct!")
+
+        retryUrl result =
+            case result of
+                Err err ->
+                    retryOnPort5000 creds.authUrl err.error
+
+                Ok _ ->
+                    Nothing
+
+        resultMsg result =
+            case retryUrl result of
+                Just url ->
+                    RequestUnscopedToken { creds | authUrl = url }
+
+                Nothing ->
+                    resultToMsgErrorBody errorContext (ReceiveUnscopedAuthToken creds.authUrl) result
     in
     requestAuthTokenHelper
         requestBody
         creds.authUrl
         maybeProxyUrl
-        (resultToMsgErrorBody errorContext (ReceiveUnscopedAuthToken creds.authUrl))
+        resultMsg
+
+
+{-| Exosphere used to put port 5000 on any auth URL without a port. A password login that can't
+reach Keystone at a URL without a port tries port 5000 once, so a URL typed for a cloud that serves
+Keystone only there keeps working. An answer from Keystone itself, like a wrong password, gets no retry.
+-}
+retryOnPort5000 : HelperTypes.Url -> Http.Error -> Maybe HelperTypes.Url
+retryOnPort5000 authUrl httpError =
+    Url.fromString authUrl
+        |> Maybe.andThen
+            (\url ->
+                if url.port_ == Nothing && missedKeystone httpError then
+                    Just (Url.toString { url | port_ = Just 5000 })
+
+                else
+                    Nothing
+            )
+
+
+missedKeystone : Http.Error -> Bool
+missedKeystone httpError =
+    -- No answer at all, or an answer from something other than Keystone, like a web server's 404 page
+    case httpError of
+        Http.NetworkError ->
+            True
+
+        Http.Timeout ->
+            True
+
+        Http.BadStatus status ->
+            status == 404 || status >= 500
+
+        _ ->
+            False
 
 
 {-| `maybeRegionId` is the region the caller already knows this token belongs to, when it knows
@@ -231,7 +283,7 @@ requestAuthTokenHelper requestBody authUrl maybeProxyUrl resultMsg =
                     authUrl
 
                 Just url_ ->
-                    { url_ | path = "/v3/auth/tokens" } |> Url.toString
+                    { url_ | path = keystoneV3Path url_.path ++ "/auth/tokens" } |> Url.toString
 
         ( finalUrl, headers ) =
             case maybeProxyUrl of
@@ -429,7 +481,7 @@ requestUnscoped_ provider maybeProxyUrl resourcePathFragment resourceStr decoder
                     provider.authUrl
 
                 Just url_ ->
-                    { url_ | path = "/v3/" ++ resourcePathFragment } |> Url.toString
+                    { url_ | path = keystoneV3Path url_.path ++ "/" ++ resourcePathFragment } |> Url.toString
 
         ( url, headers ) =
             case maybeProxyUrl of

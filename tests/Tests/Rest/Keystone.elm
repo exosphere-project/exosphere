@@ -1,8 +1,11 @@
-module Tests.Rest.Keystone exposing (ec2CredentialsDecoderSuite)
+module Tests.Rest.Keystone exposing (ec2CredentialsDecoderSuite, keystoneUrlSuite)
 
 import Expect
+import Http
 import Json.Decode as Decode
+import Rest.Helpers
 import Rest.Keystone as Keystone
+import State.Auth
 import Test exposing (Test, describe, test)
 
 
@@ -56,4 +59,29 @@ ec2CredentialsDecoderSuite =
 
                     Err e ->
                         Expect.fail ("expected Ok [], got Err: " ++ Decode.errorToString e)
+        ]
+
+
+keystoneUrlSuite : Test
+keystoneUrlSuite =
+    describe "Keystone URLs"
+        [ test "the v3 path keeps a prefix like DevStack's /identity" <|
+            \_ ->
+                [ "", "/v3/", "/v3/auth/tokens", "/v2.0", "/identity", "/identity/v3", "/v1/identity/v3" ]
+                    |> List.map Rest.Helpers.keystoneV3Path
+                    |> Expect.equal [ "/v3", "/v3", "/v3", "/v3", "/identity/v3", "/identity/v3", "/v1/identity/v3" ]
+        , test "port 5000 is only guessed for a bare host" <|
+            \_ ->
+                [ "mycloud.example", "mycloud.example/v3", "https://api.pub1.infomaniak.cloud/identity", "https://js2.jetstream-cloud.org:5000/identity/v3" ]
+                    |> List.map State.Auth.authUrlWithPortAndVersion
+                    |> Expect.equal [ "https://mycloud.example:5000/v3", "https://mycloud.example:5000/v3", "https://api.pub1.infomaniak.cloud/identity", "https://js2.jetstream-cloud.org:5000/identity/v3" ]
+        , test "a login that misses Keystone at a URL without a port retries on port 5000" <|
+            \_ ->
+                [ ( "https://mycloud.example/v3", Http.NetworkError )
+                , ( "https://mycloud.example/v3", Http.BadStatus 404 )
+                , ( "https://mycloud.example/v3", Http.BadStatus 401 )
+                , ( "https://mycloud.example:5000/v3", Http.NetworkError )
+                ]
+                    |> List.map (\( authUrl, httpError ) -> Keystone.retryOnPort5000 authUrl httpError)
+                    |> Expect.equal [ Just "https://mycloud.example:5000/v3", Just "https://mycloud.example:5000/v3", Nothing, Nothing ]
         ]

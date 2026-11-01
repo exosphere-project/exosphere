@@ -113,9 +113,12 @@ authUrlWithPortAndVersion : HelperTypes.Url -> HelperTypes.Url
 authUrlWithPortAndVersion authUrlStr =
     -- If user does not provide a port and path in OpenStack auth URL then we guess port 5000 and path "/v3"
     let
+        hasProtocol =
+            String.startsWith "http://" authUrlStr || String.startsWith "https://" authUrlStr
+
         authUrlStrWithProto =
             -- If user doesn't provide a protocol then we add one so that the URL will actually parse
-            if String.startsWith "http://" authUrlStr || String.startsWith "https://" authUrlStr then
+            if hasProtocol then
                 authUrlStr
 
             else
@@ -137,7 +140,12 @@ authUrlWithPortAndVersion authUrlStr =
                             authUrl.port_
 
                         Nothing ->
-                            Just 5000
+                            if hasProtocol && authUrl.path /= "" && authUrl.path /= "/" then
+                                -- A full URL, as openrc and clouds.yaml files give it, uses the protocol's default port
+                                Nothing
+
+                            else
+                                Just 5000
 
                 path =
                     case authUrl.path of
