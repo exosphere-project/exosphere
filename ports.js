@@ -69,6 +69,10 @@ var flags = {
   epoch: Date.now(),
   themePreference: themePreference(themeDetector),
   timeZone: d.getTimezoneOffset(),
+  // Set by index.html, which a deployment may have replaced with its own.
+  oidcLoginToken: window.exosphereTakeOidcLoginToken
+    ? window.exosphereTakeOidcLoginToken()
+    : null,
 };
 
 const shim_config = window.__DEBUG__ ? { version: window.__VERSION__ } : {};

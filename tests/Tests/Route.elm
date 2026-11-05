@@ -438,9 +438,17 @@ parseSuite =
               , path = "/auth/oidc-login?token=gAAAA-token_1"
               , expected = Just (Route.LoadingUnscopedProjects "gAAAA-token_1")
               }
+            , { description = "OIDC callback carrying a token after the fragment"
+              , path = "/auth/oidc-login#token=gAAAA-token_1%3D%3D"
+              , expected = Just (Route.LoadingUnscopedProjects "gAAAA-token_1==")
+              }
+            , { description = "OIDC callback whose fragment holds other parameters"
+              , path = "/auth/oidc-login#state=s1&token=gAAAA-token_1"
+              , expected = Just (Route.LoadingUnscopedProjects "gAAAA-token_1")
+              }
             , { description = "OIDC callback without a token"
               , path = "/auth/oidc-login"
-              , expected = Just Route.PageNotFound
+              , expected = Nothing
               }
             , { description = "project selection without a Keystone URL"
               , path = "/selectprojs"

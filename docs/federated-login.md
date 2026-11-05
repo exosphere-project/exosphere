@@ -60,9 +60,9 @@ Each of these does the following:
 
 - Receives the POST request from the user's browser
 - Plucks the Keystone auth token out of the POST form data
-- Redirects the user back to Exosphere, passing the auth token as a query parameter in the redirect URL.
+- Redirects the user back to Exosphere, passing the auth token in the redirect URL: the new implementation puts it after `#`, which browsers never send to a server or in a `Referer` header, & the old one passes it as a query parameter, which reaches server access logs.
 
-Then Exosphere loads in the browser, parses the Keystone auth token out of the query string, and uses it to authenticate to OpenStack as the user. The federated login workflow is complete, and from here, Exosphere behaves exactly the same as if the user had logged in with raw OpenStack credentials.
+Then Exosphere loads in the browser, takes the Keystone auth token out of the address before any other script runs, accepting either form, and uses it to authenticate to OpenStack as the user. The federated login workflow is complete, and from here, Exosphere behaves exactly the same as if the user had logged in with raw OpenStack credentials.
 
 #### How to Set Up NEW OIDC Redirector (Nginx JavaScript file)
 

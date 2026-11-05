@@ -27,7 +27,9 @@ function redirector(r) {
     return;
   }
 
-  r.return(302, "/auth/oidc-login?token=" + token[1]);
+  // Browsers never send what follows "#" to a server or in a Referer header, so the token stays
+  // out of access logs & other sites. The value keeps its form encoding, which Exosphere decodes.
+  r.return(302, "/auth/oidc-login#token=" + token[1]);
 }
 
 export default { redirector };
