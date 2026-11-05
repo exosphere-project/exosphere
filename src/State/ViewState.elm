@@ -1,6 +1,7 @@
 module State.ViewState exposing
     ( buildPage
     , navigateToPage
+    , navigateToRoute
     , viewStateToSupportableItem
     )
 
@@ -67,10 +68,12 @@ import Url
 
 navigateToPage : Url.Url -> OuterModel -> ( OuterModel, Cmd OuterMsg )
 navigateToPage url outerModel =
-    let
-        route =
-            Route.fromUrl outerModel.sharedModel.viewContext.urlPathPrefix Route.defaultRoute url
+    navigateToRoute (Route.fromUrl outerModel.sharedModel.viewContext.urlPathPrefix Route.defaultRoute url) outerModel
 
+
+navigateToRoute : Route.Route -> OuterModel -> ( OuterModel, Cmd OuterMsg )
+navigateToRoute route outerModel =
+    let
         credentialFileLoginChainIsActive =
             (outerModel.sharedModel.activeLoginIntent /= Nothing)
                 || not (List.isEmpty outerModel.sharedModel.pendingLoginIntents)
