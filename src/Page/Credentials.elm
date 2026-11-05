@@ -1,16 +1,18 @@
-module Page.Credentials exposing (Model, init, view)
+module Page.Credentials exposing (Model, Msg, init, update, view)
 
 import Element
+import Element.Input as Input
 import FeatherIcons as Icons
+import File.Download
 import Helpers.Credentials as Credentials
 import Helpers.String
-import Helpers.Url
 import Style.Widgets.Code exposing (codeSpan, copyableCodeSpan)
 import Style.Widgets.Icon exposing (featherIcon)
 import Style.Widgets.Link as Link
 import Style.Widgets.Spacer exposing (spacer)
 import Style.Widgets.Text as Text
 import Types.Project exposing (Project)
+import Types.SharedMsg as SharedMsg
 import View.Types
 
 
@@ -18,12 +20,62 @@ type alias Model =
     ()
 
 
+type CredentialFile
+    = CloudsYaml
+    | OpenRcSh
+    | OpenRcPs1
+
+
+type Msg
+    = GotDownload CredentialFile
+
+
 init : Project -> Model
 init _ =
     ()
 
 
-view : View.Types.Context -> Project -> Model -> Element.Element msg
+update : Msg -> Project -> Model -> ( Model, Cmd Msg, SharedMsg.SharedMsg )
+update msg project model =
+    case msg of
+        GotDownload credentialFile ->
+            -- Building the file on click keeps its application credential secret out of the page,
+            -- where a link's data: URL would hold it for analytics, extensions & any other script to
+            -- read. File.Download clicks a blob: link that it attaches to the page only in Internet
+            -- Explorer.
+            ( model
+            , File.Download.string (fileName project credentialFile) "text/plain;charset=utf-8" (fileContents project credentialFile)
+            , SharedMsg.NoOp
+            )
+
+
+fileName : Project -> CredentialFile -> String
+fileName project credentialFile =
+    case credentialFile of
+        CloudsYaml ->
+            "clouds.yaml"
+
+        OpenRcSh ->
+            Credentials.projectCloudName project ++ "-openrc.sh"
+
+        OpenRcPs1 ->
+            Credentials.projectCloudName project ++ "-openrc.ps1"
+
+
+fileContents : Project -> CredentialFile -> String
+fileContents project credentialFile =
+    case credentialFile of
+        CloudsYaml ->
+            Credentials.getCloudsYaml [ project ]
+
+        OpenRcSh ->
+            Credentials.getOpenRcSh project
+
+        OpenRcPs1 ->
+            Credentials.getOpenRcPs1 project
+
+
+view : View.Types.Context -> Project -> Model -> Element.Element Msg
 view context project _ =
     let
         openStackClient =
@@ -32,10 +84,11 @@ view context project _ =
         styledCodeSpan =
             codeSpan context.palette
 
-        fileNames =
-            { sh = Credentials.projectCloudName project ++ "-openrc.sh"
-            , ps1 = Credentials.projectCloudName project ++ "-openrc.ps1"
-            }
+        downloadButton credentialFile label =
+            Input.button (Link.linkStyle context.palette)
+                { onPress = Just (GotDownload credentialFile)
+                , label = Text.strong label
+                }
     in
     Element.column
         [ Element.width Element.fill
@@ -71,11 +124,7 @@ view context project _ =
         , Element.textColumn
             [ Element.spacing spacer.px8, Element.width Element.fill ]
             [ Element.paragraph []
-                [ Element.downloadAs (Link.linkStyle context.palette)
-                    { label = Text.strong "clouds.yaml"
-                    , filename = "clouds.yaml"
-                    , url = Helpers.Url.textDataUrl (Credentials.getCloudsYaml [ project ])
-                    }
+                [ downloadButton CloudsYaml "clouds.yaml"
                 , Element.text ", a modern "
                 , Element.text <| Helpers.String.pluralize context.localization.credential
                 , Element.text " format."
@@ -103,16 +152,12 @@ view context project _ =
         , Element.textColumn
             [ Element.spacing spacer.px8, Element.width Element.fill ]
             [ Element.paragraph []
-                [ Element.downloadAs (Link.linkStyle context.palette)
-                    { label = Text.strong "openrc.sh"
-                    , filename = fileNames.sh
-                    , url = Helpers.Url.textDataUrl (Credentials.getOpenRcSh project)
-                    }
+                [ downloadButton OpenRcSh "openrc.sh"
                 , Element.text ", classic format for Linux and macOS"
                 ]
             , Element.paragraph [ Element.moveRight 24, Element.width Element.fill ]
                 [ Element.text ("In your " ++ context.localization.commandDrivenTextInterface ++ ", run ")
-                , styledCodeSpan ("source " ++ fileNames.sh)
+                , styledCodeSpan ("source " ++ fileName project OpenRcSh)
                 , Element.text ", then any following "
                 , styledCodeSpan "openstack"
                 , Element.text (" commands in the same " ++ context.localization.commandDrivenTextInterface ++ " window will be authenticated")
@@ -121,16 +166,12 @@ view context project _ =
         , Element.textColumn
             [ Element.spacing spacer.px8, Element.width Element.fill ]
             [ Element.paragraph []
-                [ Element.downloadAs (Link.linkStyle context.palette)
-                    { label = Text.strong "openrc.ps1"
-                    , filename = fileNames.ps1
-                    , url = Helpers.Url.textDataUrl (Credentials.getOpenRcPs1 project)
-                    }
+                [ downloadButton OpenRcPs1 "openrc.ps1"
                 , Element.text ", classic format for Windows PowerShell"
                 ]
             , Element.paragraph [ Element.moveRight 24, Element.width Element.fill ]
                 [ Element.text "In a powershell window, run "
-                , styledCodeSpan (".\\" ++ fileNames.ps1)
+                , styledCodeSpan (".\\" ++ fileName project OpenRcPs1)
                 , Element.text ", then any following "
                 , styledCodeSpan "openstack"
                 , Element.text (" commands in the same " ++ context.localization.commandDrivenTextInterface ++ " window will be authenticated")
