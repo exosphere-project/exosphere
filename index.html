@@ -2,6 +2,9 @@
 <html>
   <head>
     <meta charset="utf-8" />
+    <!-- Exosphere's URLs hold project & resource IDs, so other origins, such as an analytics server,
+      must receive only our origin whatever the browser's default policy. -->
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <!-- The OpenID Connect redirector sends the browser to auth/oidc-login with a Keystone token
       after "#" or, from older redirectors, in the query string. Being the first script, this takes
       the token out of the address before config.js loads analytics or widgets that may read it, &
