@@ -562,8 +562,9 @@ setupDoneOverIpv6 maybeDestinationIp exoSetupStatus =
 
 
 {-| Status to show when the Guacamole token request failed. An IPv6 destination means the instance has no
-floating IP, and the default security group does not let the proxy reach Guacamole over IPv6, so explain
-that instead of showing the raw error.
+floating IP, so the proxy reaches Guacamole at the instance's IPv6 address. Not every security group allows
+that, such as one a user made, or a cloud's default whose incoming rules cover only IPv4, so explain that
+instead of showing the raw error.
 -}
 guacTokenErrorStatus : Localization -> OSTypes.IpAddressValue -> Http.Error -> ITypes.InteractionStatus
 guacTokenErrorStatus localization destinationIp httpError =
