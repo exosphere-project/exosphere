@@ -105,15 +105,15 @@ buildPage route sharedModelBeforeNavigation outerModel =
                 , sharedModel = pageSpecificSharedModel
             }
 
-        updateMatomoCmd =
+        analyticsPageViewCmd =
             -- The browser's page title names projects and resources, so analytics gets the template as
             -- its title too.
-            Ports.pushUrlAndTitleToMatomo { newUrl = analyticsUrl, pageTitle = analyticsUrl }
+            Ports.trackAnalyticsPageView { url = analyticsUrl, title = analyticsUrl }
     in
     ( newOuterModel
     , Cmd.batch
         [ Cmd.map SharedMsg pageSpecificCmd
-        , updateMatomoCmd
+        , analyticsPageViewCmd
         ]
     )
 

@@ -34,9 +34,27 @@ var config = {
 
 /* Matomo tracking code */
 var _paq = (window._paq = window._paq || []);
-/* tracker methods like "setCustomDimension" should be called before "trackPageView" */
-_paq.push(["trackPageView"]);
-_paq.push(["enableLinkTracking"]);
+/* Exosphere reports each page view as an "exosphere:pageview" event carrying route templates with
+   identifiers replaced, & the tracker reports those instead of tracking pages itself. Until the
+   first one, strip the query string, which can hold resource IDs, from anything it reports. */
+_paq.push(["setCustomUrl", location.href.split(/[?#]/)[0]]);
+_paq.push(["setReferrerUrl", document.referrer.split(/[?#]/)[0]]);
+(function () {
+  /* The first page view keeps the referrer set above, so visits keep their source. Later ones name
+     the previous template, as https://developer.matomo.org/guides/spa-tracking does. */
+  /** @type {string | null} */
+  var previousUrl = null;
+  window.addEventListener("exosphere:pageview", function (event) {
+    if (previousUrl !== null) {
+      _paq.push(["setReferrerUrl", previousUrl]);
+    }
+    previousUrl = event.detail.url;
+    _paq.push(["setCustomUrl", event.detail.url]);
+    _paq.push(["setDocumentTitle", event.detail.title]);
+    _paq.push(["deleteCustomVariables", "page"]);
+    _paq.push(["trackPageView"]);
+  });
+})();
 (function () {
   var u = "//matomo.exosphere.app/";
   _paq.push(["setTrackerUrl", u + "matomo.php"]);
