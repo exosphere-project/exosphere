@@ -566,7 +566,7 @@ requestCreateSecurityGroupTags project securityGroupUuid tags =
                 Put
                 Nothing
                 []
-                ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags", tag ], [] )
+                ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags", Url.percentEncode tag ], [] )
                 Http.emptyBody
                 (expectVoidWithErrorBody
                     (resultToMsg tag)
@@ -601,7 +601,7 @@ requestDeleteSecurityGroupTag project securityGroupUuid tag =
         Delete
         Nothing
         []
-        ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags", tag ], [] )
+        ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags", Url.percentEncode tag ], [] )
         Http.emptyBody
         (expectVoidWithErrorBody
             resultToMsg
