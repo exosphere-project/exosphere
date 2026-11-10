@@ -542,38 +542,38 @@ requestUpdateSecurityGroupTags project securityGroupUuid tagUpdate =
 requestCreateSecurityGroupTags : Project -> OSTypes.SecurityGroupUuid -> List SecurityGroupTag -> Cmd SharedMsg
 requestCreateSecurityGroupTags project securityGroupUuid tags =
     let
-        requestBody =
-            Encode.object
-                [ ( "tags", Encode.list Encode.string tags )
-                ]
-
         errorContext =
             ErrorContext
                 ("create tags for security group uuid " ++ securityGroupUuid ++ " in project " ++ project.auth.project.name)
                 ErrorCrit
                 Nothing
 
-        resultToMsg =
+        resultToMsg tag =
             resultToProjectMsgErrorBody
                 (GetterSetters.projectIdentifier project)
                 errorContext
-                (\t ->
+                (\_ ->
                     ProjectMsg
                         (GetterSetters.projectIdentifier project)
-                        (ReceiveUpdateSecurityGroupTags ( securityGroupUuid, OSTypes.AddSecurityGroupTags t ))
+                        (ReceiveUpdateSecurityGroupTags ( securityGroupUuid, OSTypes.AddSecurityGroupTags [ tag ] ))
+                )
+
+        requestCreateTag tag =
+            -- One `PUT .../tags/{tag}` per tag: adding a list with `POST .../tags` needs Neutron's `tag-creation` extension, which older Neutron such as 2023.1 lacks and answers with 404 "not supported".
+            openstackCredentialedRequest
+                (GetterSetters.projectIdentifier project)
+                Put
+                Nothing
+                []
+                ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags", tag ], [] )
+                Http.emptyBody
+                (expectVoidWithErrorBody
+                    (resultToMsg tag)
                 )
     in
-    openstackCredentialedRequest
-        (GetterSetters.projectIdentifier project)
-        Post
-        Nothing
-        []
-        ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags" ], [] )
-        (Http.jsonBody requestBody)
-        (expectJsonWithErrorBody
-            resultToMsg
-            tagDecoder
-        )
+    tags
+        |> List.map requestCreateTag
+        |> Cmd.batch
 
 
 requestDeleteSecurityGroupTag : Project -> OSTypes.SecurityGroupUuid -> SecurityGroupTag -> Cmd SharedMsg
