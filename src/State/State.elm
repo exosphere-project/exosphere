@@ -4712,8 +4712,16 @@ processProjectSpecificMsg outerModel project msg =
 
                         newModel =
                             GetterSetters.modelUpdateProject sharedModel newProject
+
+                        newErrorContext =
+                            -- Some clouds' policy forbids reading placement usages. The data is optional and polled, so a 403 is logged rather than shown.
+                            if httpError.error == Http.BadStatus 403 then
+                                { errorContext | level = ErrorDebug }
+
+                            else
+                                errorContext
                     in
-                    processProjectSynchronousApiError newModel errorContext httpError
+                    processProjectSynchronousApiError newModel newErrorContext httpError
                         |> mapToOuterMsg
                         |> mapToOuterModel outerModel
 
