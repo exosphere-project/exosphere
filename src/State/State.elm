@@ -2878,7 +2878,8 @@ processProjectSpecificMsg outerModel project msg =
                             template.rules |> List.map SecurityGroupRule.securityGroupRuleTemplateToRule
 
                         { missing, extra } =
-                            SecurityGroupRule.compareSecurityGroupRuleLists existingRules intendedRules
+                            -- Compare as `Rest.Neutron.requestUpdateSecurityGroupRules` does, so these counts match the requests it sends.
+                            SecurityGroupRule.compareSecurityGroupRuleListsIgnoringDescription existingRules intendedRules
 
                         releaseWebLockOrWaitCmd =
                             if isDefaultSecurityGroup && List.isEmpty missing && List.isEmpty extra then
@@ -3225,7 +3226,7 @@ processProjectSpecificMsg outerModel project msg =
         RequestUpdateSecurityGroup existingSecurityGroup securityGroupUpdate ->
             let
                 ( newProject, updateRuleCmds ) =
-                    Rest.Neutron.requestUpdateSecurityGroupRules project existingSecurityGroup securityGroupUpdate.rules
+                    Rest.Neutron.requestUpdateSecurityGroupRulesAndDescriptions project existingSecurityGroup securityGroupUpdate.rules
 
                 ( newerProject, updateSecurityGroupCmd ) =
                     Rest.Neutron.requestUpdateSecurityGroup newProject existingSecurityGroup.uuid securityGroupUpdate

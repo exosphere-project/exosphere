@@ -21,6 +21,7 @@ module Rest.Neutron exposing
     , requestUnassignFloatingIp
     , requestUpdateSecurityGroup
     , requestUpdateSecurityGroupRules
+    , requestUpdateSecurityGroupRulesAndDescriptions
     , requestUpdateSecurityGroupTags
     , securityGroupsDecoder
     )
@@ -795,6 +796,8 @@ ensureDefaultSecurityGroup context project securityGroups =
   - Especially important for default groups since the [default OpenStack Networking security group rules](https://docs.openstack.org/api-ref/network/v2/index.html#list-security-group-default-rules)
     are added to all new security groups, and those might differ from our application default rules.
 
+An existing rule with the same impact as a template rule counts as present, whatever its description. Neutron gives every new group egress rules that match our egress rules except for the description ("Legacy default SG rule for egress traffic", or none). Neutron ignores descriptions when it checks for duplicates, so recreating those rules fails with 409 SecurityGroupRuleExists while deleting the originals succeeds, leaving the group with no egress.
+
 -}
 requestUpdateSecurityGroupRules : Project -> OSTypes.SecurityGroup -> List SecurityGroupRule.SecurityGroupRuleTemplate -> ( Project, List (Cmd SharedMsg) )
 requestUpdateSecurityGroupRules project securityGroup updatedRules =
@@ -805,20 +808,38 @@ requestUpdateSecurityGroupRules project securityGroup updatedRules =
         expectedRules =
             updatedRules |> List.map SecurityGroupRule.securityGroupRuleTemplateToRule
     in
-    reconcileSecurityGroupRules project securityGroup existingRules expectedRules
+    reconcileSecurityGroupRules SecurityGroupRule.compareSecurityGroupRuleListsIgnoringDescription project securityGroup existingRules expectedRules
 
 
-{-| Compare existing & updated security group rules:
+{-| Like `requestUpdateSecurityGroupRules`, but a rule whose description differs from the template's is replaced, so the security group form can change descriptions.
+-}
+requestUpdateSecurityGroupRulesAndDescriptions : Project -> OSTypes.SecurityGroup -> List SecurityGroupRule.SecurityGroupRuleTemplate -> ( Project, List (Cmd SharedMsg) )
+requestUpdateSecurityGroupRulesAndDescriptions project securityGroup updatedRules =
+    reconcileSecurityGroupRules
+        SecurityGroupRule.compareSecurityGroupRuleLists
+        project
+        securityGroup
+        securityGroup.rules
+        (updatedRules |> List.map SecurityGroupRule.securityGroupRuleTemplateToRule)
+
+
+{-| Compare existing & updated security group rules with `compareRules`:
 
   - If rules are missing, request to create them.
   - If there are extra rules, request to delete them.
 
 -}
-reconcileSecurityGroupRules : Project -> OSTypes.SecurityGroup -> List SecurityGroupRule -> List SecurityGroupRule -> ( Project, List (Cmd SharedMsg) )
-reconcileSecurityGroupRules project securityGroup existingRules updatedRules =
+reconcileSecurityGroupRules :
+    (List SecurityGroupRule -> List SecurityGroupRule -> { extra : List SecurityGroupRule, missing : List SecurityGroupRule })
+    -> Project
+    -> OSTypes.SecurityGroup
+    -> List SecurityGroupRule
+    -> List SecurityGroupRule
+    -> ( Project, List (Cmd SharedMsg) )
+reconcileSecurityGroupRules compareRules project securityGroup existingRules updatedRules =
     let
         { missing, extra } =
-            SecurityGroupRule.compareSecurityGroupRuleLists existingRules updatedRules
+            compareRules existingRules updatedRules
 
         newProject =
             -- Track updating the security group rules.

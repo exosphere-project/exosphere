@@ -1,7 +1,7 @@
 module Tests.OpenStack.SecurityGroupRule exposing (securityGroupRuleSuite)
 
 import Expect
-import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, isRuleShadowed, matchRuleAndDescription, remoteSubsumedBy, securityGroupRuleTemplateToRule)
+import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, compareSecurityGroupRuleLists, compareSecurityGroupRuleListsIgnoringDescription, defaultRules, isRuleShadowed, matchRuleAndDescription, remoteSubsumedBy, securityGroupRuleTemplateToRule)
 import Test exposing (Test, describe, test)
 
 
@@ -110,4 +110,47 @@ securityGroupRuleSuite =
                 )
                 testCases
             )
+        , let
+            -- The egress rules Neutron gives every new security group.
+            neutronEgressIPv4 =
+                { uuid = "3c0e45ff-adaf-4124-b083-bf390e5482ff"
+                , ethertype = Ipv4
+                , direction = Egress
+                , protocol = Nothing
+                , portRangeMin = Nothing
+                , portRangeMax = Nothing
+                , remoteIpPrefix = Nothing
+                , remoteGroupUuid = Nothing
+                , description = Just "Legacy default SG rule for egress traffic"
+                }
+
+            neutronEgressIPv6 =
+                { neutronEgressIPv4 | uuid = "d5b0a6c2-27f4-4b5c-9ab2-1f6d3c1e9b10", ethertype = Ipv6, description = Just "" }
+
+            template =
+                defaultRules |> List.map securityGroupRuleTemplateToRule
+
+            templateIngress =
+                template |> List.filter (\rule -> rule.direction == Ingress)
+
+            httpIngress =
+                { neutronEgressIPv4 | direction = Ingress, protocol = Just ProtocolTcp, portRangeMin = Just 80, portRangeMax = Just 80, description = Nothing }
+          in
+          describe "comparing rule lists"
+            [ test "Neutron's default egress rules count as the template's egress rules when descriptions are ignored" <|
+                \_ ->
+                    compareSecurityGroupRuleListsIgnoringDescription [ neutronEgressIPv4, neutronEgressIPv6 ] template
+                        |> Expect.equal { extra = [], missing = templateIngress }
+            , test "A rule with a different impact is still extra when descriptions are ignored" <|
+                \_ ->
+                    compareSecurityGroupRuleListsIgnoringDescription (httpIngress :: template) template
+                        |> Expect.equal { extra = [ httpIngress ], missing = [] }
+            , test "Neutron's default egress rules are both extra and missing when descriptions count" <|
+                \_ ->
+                    compareSecurityGroupRuleLists [ neutronEgressIPv4, neutronEgressIPv6 ] template
+                        |> Expect.equal
+                            { extra = [ neutronEgressIPv4, neutronEgressIPv6 ]
+                            , missing = template
+                            }
+            ]
         ]

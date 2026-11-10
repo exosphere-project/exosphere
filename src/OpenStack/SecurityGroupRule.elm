@@ -16,6 +16,7 @@ module OpenStack.SecurityGroupRule exposing
     , buildRuleTcpEgress
     , buildRuleTcpIngress
     , compareSecurityGroupRuleLists
+    , compareSecurityGroupRuleListsIgnoringDescription
     , decodeDirection
     , defaultRules
     , directionToString
@@ -456,6 +457,19 @@ compareSecurityGroupRuleLists existingRules updatedRules =
             securityGroupRuleDiff existingRules updatedRules
     in
     { extra = extraRules, missing = missingRules }
+
+
+{-| Like `compareSecurityGroupRuleLists`, but rules that have the same impact are considered the same, whatever their descriptions.
+-}
+compareSecurityGroupRuleListsIgnoringDescription : List SecurityGroupRule -> List SecurityGroupRule -> { extra : List SecurityGroupRule, missing : List SecurityGroupRule }
+compareSecurityGroupRuleListsIgnoringDescription existingRules updatedRules =
+    let
+        notIn rules rule =
+            not <| List.any (matchRule rule) rules
+    in
+    { extra = List.filter (notIn updatedRules) existingRules
+    , missing = List.filter (notIn existingRules) updatedRules
+    }
 
 
 type alias SecurityGroupRuleUuid =
