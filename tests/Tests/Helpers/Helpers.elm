@@ -1,4 +1,4 @@
-module Tests.Helpers.Helpers exposing (automaticFloatingIpOptionSuite, hostnameSuite, stringIsUuidOrDefaultSuite)
+module Tests.Helpers.Helpers exposing (automaticFloatingIpOptionSuite, hostnameSuite, ipv4AddressInRfc1918SpaceSuite, stringIsUuidOrDefaultSuite)
 
 import Expect
 import Helpers.Helpers as Helpers
@@ -9,6 +9,7 @@ import Types.HelperTypes
         ( FloatingIpAssignmentStatus(..)
         , FloatingIpOption(..)
         , FloatingIpReuseOption(..)
+        , IPv4AddressPublicRoutability(..)
         )
 
 
@@ -121,4 +122,26 @@ automaticFloatingIpOptionSuite =
             \_ ->
                 Helpers.automaticFloatingIpOption [ ( "89.47.49.98", Nothing ) ]
                     |> Expect.equal Automatic
+        ]
+
+
+ipv4AddressInRfc1918SpaceSuite : Test
+ipv4AddressInRfc1918SpaceSuite =
+    describe "Telling private 172.16.0.0/12 addresses from public 172.x addresses"
+        [ test "172.15.x is public" <|
+            \_ ->
+                Helpers.ipv4AddressInRfc1918Space "172.15.0.10"
+                    |> Expect.equal (Ok PublicNonRfc1918Space)
+        , test "172.16.x is private" <|
+            \_ ->
+                Helpers.ipv4AddressInRfc1918Space "172.16.0.10"
+                    |> Expect.equal (Ok PrivateRfc1918Space)
+        , test "172.31.x is private" <|
+            \_ ->
+                Helpers.ipv4AddressInRfc1918Space "172.31.255.10"
+                    |> Expect.equal (Ok PrivateRfc1918Space)
+        , test "172.32.x is public" <|
+            \_ ->
+                Helpers.ipv4AddressInRfc1918Space "172.32.0.10"
+                    |> Expect.equal (Ok PublicNonRfc1918Space)
         ]

@@ -8,6 +8,7 @@ module Helpers.Helpers exposing
     , hiddenActionContexts
     , httpErrorToString
     , httpErrorWithBodyToString
+    , ipv4AddressInRfc1918Space
     , isAppUpdateAvailable
     , latestAppVersion
     , lookupUsername
@@ -377,7 +378,7 @@ ipv4AddressInRfc1918Space ipValue =
         [ Just octet1, Just octet2, Just _, Just _ ] ->
             if
                 (octet1 == 10)
-                    || (octet1 == 172 && (16 <= octet2 || octet2 <= 31))
+                    || (octet1 == 172 && (16 <= octet2 && octet2 <= 31))
                     || (octet1 == 192 && octet2 == 168)
             then
                 Ok HelperTypes.PrivateRfc1918Space
