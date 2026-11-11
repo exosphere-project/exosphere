@@ -2945,8 +2945,16 @@ processProjectSpecificMsg outerModel project msg =
                         newModel =
                             GetterSetters.modelUpdateProject sharedModel newProject
 
+                        newErrorContext =
+                            if isDefaultSecurityGroup && OpenStack.Error.isNeutronOverQuotaError httpError.body then
+                                -- Creation is retried on every poll, so log a full quota rather than toasting it each time.
+                                { errorContext | level = ErrorDebug }
+
+                            else
+                                errorContext
+
                         ( newSharedModel, errorCmd ) =
-                            processProjectSynchronousApiError newModel errorContext httpError
+                            processProjectSynchronousApiError newModel newErrorContext httpError
                     in
                     ( newSharedModel, Cmd.batch [ errorCmd, releaseWebLockCmd ] )
                         |> mapToOuterMsg
