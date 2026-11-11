@@ -1693,6 +1693,7 @@ view context project currentTime model =
                        )
             , renderNetworkGuidance
             , securityGroupCollisionWarning context project
+            , projectDefaultSecurityGroupNote context project model
             , Element.row
                 [ -- add extra padding to make it look separate from all form fields with uniform 32px spacing
                   -- inspired from PF demos: https://www.patternfly.org/v4/components/form/#basic
@@ -3165,6 +3166,40 @@ securityGroupCollisionWarning context project =
 
     else
         Element.none
+
+
+projectDefaultSecurityGroupNote : View.Types.Context -> Project -> Model -> Element.Element Msg
+projectDefaultSecurityGroupNote context project model =
+    case GetterSetters.newServerSecurityGroupName context project model.securityGroupUuid of
+        Just _ ->
+            Element.none
+
+        Nothing ->
+            Alert.alert []
+                context.palette
+                { state = Alert.Warning
+                , showIcon = True
+                , showContainer = True
+                , content =
+                    Text.p []
+                        [ Text.body <|
+                            String.concat
+                                [ "Your "
+                                , context.localization.maxResourcesPerProject
+                                , " doesn't allow Exosphere to create its "
+                                , context.localization.securityGroup
+                                , " in this "
+                                , context.localization.unitOfTenancy
+                                , ", so new "
+                                , Helpers.String.pluralize context.localization.virtualComputer
+                                , " will use the "
+                                , context.localization.unitOfTenancy
+                                , "'s default "
+                                , context.localization.securityGroup
+                                , ". Check that it allows SSH and any other access you need."
+                                ]
+                        ]
+                }
 
 
 userDataInput : View.Types.Context -> Model -> Element.Element Msg

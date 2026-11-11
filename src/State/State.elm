@@ -2784,12 +2784,15 @@ processProjectSpecificMsg outerModel project msg =
                 Ok groups ->
                     let
                         newProject =
-                            { project
-                                | securityGroups =
-                                    RDPP.RemoteDataPlusPlus
-                                        (RDPP.DoHave groups sharedModel.clientCurrentTime)
-                                        (RDPP.NotLoading Nothing)
-                            }
+                            GetterSetters.projectUpdateSecurityGroupCreationOverQuota
+                                { project
+                                    | securityGroups =
+                                        RDPP.RemoteDataPlusPlus
+                                            (RDPP.DoHave groups sharedModel.clientCurrentTime)
+                                            (RDPP.NotLoading Nothing)
+                                }
+                                (GetterSetters.projectDefaultSecurityGroup sharedModel.viewContext project).name
+                                groups
 
                         -- Are there updates to the default security group?
                         ( newerProject, prospectiveCmds ) =
@@ -2942,8 +2945,16 @@ processProjectSpecificMsg outerModel project msg =
 
                 Err httpError ->
                     let
+                        newerProject =
+                            if isDefaultSecurityGroup then
+                                -- Remember a full quota, so that new servers can use the project's own `default` group instead.
+                                GetterSetters.projectSetSecurityGroupCreationError project template.name httpError
+
+                            else
+                                newProject
+
                         newModel =
-                            GetterSetters.modelUpdateProject sharedModel newProject
+                            GetterSetters.modelUpdateProject sharedModel newerProject
 
                         newErrorContext =
                             if isDefaultSecurityGroup && OpenStack.Error.isNeutronOverQuotaError httpError.body then
@@ -2953,8 +2964,20 @@ processProjectSpecificMsg outerModel project msg =
                             else
                                 errorContext
 
+                        isUnconfirmedOverQuota =
+                            Maybe.map .creationOverQuota (GetterSetters.getSecurityGroupActions newerProject (SecurityGroupActions.NewGroup template.name))
+                                == Just SecurityGroupActions.OverQuotaUnconfirmed
+
                         ( newSharedModel, errorCmd ) =
                             processProjectSynchronousApiError newModel newErrorContext httpError
+                                |> (if isUnconfirmedOverQuota then
+                                        -- Another client may have just created the group with the last of the quota, so list the groups again to tell.
+                                        -- Not after a retry's refusal, since that listing would retry the creation once more, and so on.
+                                        Helpers.pipelineCmd (ApiModelHelpers.requestSecurityGroups (GetterSetters.projectIdentifier project))
+
+                                    else
+                                        identity
+                                   )
                     in
                     ( newSharedModel, Cmd.batch [ errorCmd, releaseWebLockCmd ] )
                         |> mapToOuterMsg

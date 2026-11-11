@@ -1,4 +1,4 @@
-module Types.SecurityGroupActions exposing (ComparableSecurityGroupActionId, SecurityGroupAction, SecurityGroupActionId(..), fromComparableSecurityGroupActionId, initPendingRulesChanges, initPendingSecurityGroupChanges, initSecurityGroupAction, toComparableSecurityGroupActionId)
+module Types.SecurityGroupActions exposing (ComparableSecurityGroupActionId, CreationOverQuota(..), SecurityGroupAction, SecurityGroupActionId(..), fromComparableSecurityGroupActionId, initPendingRulesChanges, initPendingSecurityGroupChanges, initSecurityGroupAction, toComparableSecurityGroupActionId)
 
 import OpenStack.Types exposing (SecurityGroupUuid, ServerUuid)
 
@@ -39,8 +39,21 @@ fromComparableSecurityGroupActionId comparableId =
            )
 
 
+{-| Whether Neutron refused to create a new group because the project's security group quota is full.
+
+  - `OverQuotaUnconfirmed`: refused, but the listing of groups at hand predates the refusal, so another client may have just created the group with the last of the quota.
+  - `OverQuotaConfirmed`: a listing of groups received since the refusal doesn't have the group.
+
+-}
+type CreationOverQuota
+    = NotOverQuota
+    | OverQuotaUnconfirmed
+    | OverQuotaConfirmed
+
+
 type alias SecurityGroupAction =
     { pendingCreation : Bool
+    , creationOverQuota : CreationOverQuota
     , pendingDeletion : Bool
     , pendingServerChanges :
         { updates : Int
@@ -62,6 +75,7 @@ type alias SecurityGroupAction =
 initSecurityGroupAction : SecurityGroupAction
 initSecurityGroupAction =
     { pendingCreation = False
+    , creationOverQuota = NotOverQuota
     , pendingDeletion = False
     , pendingServerChanges = { updates = 0, errors = [] }
     , pendingServerLinkage = Nothing
