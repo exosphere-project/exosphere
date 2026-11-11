@@ -366,6 +366,7 @@ type alias CreateServerPageModel =
     , count : Int
     , selectedFlavor : SelectedFlavor
     , volSizeTextInput : Maybe NumericTextInput
+    , rootDiskChosen : Bool -- Until the user picks a root disk option, the form picks one for them
     , userDataTemplate : String
     , networkUuid : Maybe OSTypes.NetworkUuid
     , showAdvancedOptions : Bool

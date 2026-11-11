@@ -2471,7 +2471,7 @@ processProjectSpecificMsg outerModel project msg =
                    )
                 |> mapToOuterMsg
                 |> mapToOuterModel outerModel
-                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavors))
+                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavorsOrVolumeQuota))
 
         ReceiveKeypairs errorContext result ->
             case result of
@@ -4738,6 +4738,7 @@ processProjectSpecificMsg outerModel project msg =
                     in
                     ( GetterSetters.modelUpdateProject sharedModel newProject, Cmd.none )
                         |> mapToOuterModel outerModel
+                        |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg <| Page.ServerCreate.GotFlavorsOrVolumeQuota))
 
                 Err httpError ->
                     let

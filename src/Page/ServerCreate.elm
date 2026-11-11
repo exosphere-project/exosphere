@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp)
+module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskDefault)
 
 import Dict exposing (Dict)
 import Element
@@ -85,7 +85,7 @@ type Msg
     | GotVolSizeTextInput (Maybe NumericTextInput)
     | GotUserDataTemplate String
     | GotNetworks
-    | GotFlavors
+    | GotFlavorsOrVolumeQuota
     | GotNetworkUuid (Maybe OSTypes.NetworkUuid)
     | GotAutoAllocatedNetwork OSTypes.NetworkUuid
     | GotShowAdvancedOptions Bool
@@ -140,6 +140,7 @@ init context project params =
     initialForm context project params
         |> withFormDefaults
         |> applyFormFields (RDPP.toMaybe project.flavors) params.formFields
+        |> withRootDiskDefault project
         |> withLoadedSecurityGroups
         |> withLoadedKeypairs
         |> withLoadedFloatingIps
@@ -154,6 +155,7 @@ initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGua
     , count = 1
     , selectedFlavor = DefaultFlavorSelection
     , volSizeTextInput = Nothing
+    , rootDiskChosen = False
     , userDataTemplate = cloudInitUserDataTemplate
     , networkUuid = Nothing
     , showAdvancedOptions = False
@@ -217,6 +219,12 @@ keypairFormFieldKey =
 floatingIpFormFieldKey : String
 floatingIpFormFieldKey =
     "floatingip"
+
+
+volumeFormFieldKey : String
+volumeFormFieldKey =
+    {- @nonlocalized -}
+    "volume"
 
 
 {-| The form as a link for other people to open: `routeParams` without the user's own SSH key or a
@@ -589,7 +597,7 @@ formFieldCodecs =
                     ( _, Nothing ) ->
                         { model | requestedFlavorId = Just value }
       }
-    , { key = {- @nonlocalized -} "volume"
+    , { key = volumeFormFieldKey
       , encode =
             \model ->
                 model.volSizeTextInput
@@ -613,6 +621,7 @@ formFieldCodecs =
                 { model
                     | volSizeTextInput =
                         Just (NumericTextInput.validate (rootDiskSizeInputParams Nothing Nothing) value |> Tuple.first)
+                    , rootDiskChosen = True
                 }
       }
     , { key = "network"
@@ -963,10 +972,15 @@ updateForm msg { viewContext } project model =
                     ( model, Cmd.none, SharedMsg.NoOp )
 
                 Just flavor ->
-                    ( enforceQuotaCompliance viewContext project { model | selectedFlavor = WithSelectedFlavor flavor }, Cmd.none, SharedMsg.NoOp )
+                    ( { model | selectedFlavor = WithSelectedFlavor flavor }
+                        |> withRootDiskDefault project
+                        |> enforceQuotaCompliance viewContext project
+                    , Cmd.none
+                    , SharedMsg.NoOp
+                    )
 
         GotVolSizeTextInput maybeVolSizeInput ->
-            ( enforceQuotaCompliance viewContext project { model | volSizeTextInput = maybeVolSizeInput }, Cmd.none, SharedMsg.NoOp )
+            ( enforceQuotaCompliance viewContext project { model | volSizeTextInput = maybeVolSizeInput, rootDiskChosen = True }, Cmd.none, SharedMsg.NoOp )
 
         GotUserDataTemplate userData ->
             ( { model | userDataTemplate = userData }, Cmd.none, SharedMsg.NoOp )
@@ -984,14 +998,19 @@ updateForm msg { viewContext } project model =
             else
                 ( model, Cmd.none, SharedMsg.NoOp )
 
-        GotFlavors ->
-            -- SharedModel just updated with new flavors, so a flavor the page URL asked for can be found.
-            case ( model.requestedFlavorId, RDPP.toMaybe project.flavors ) of
-                ( Just flavorId, Just flavors ) ->
-                    ( resolveRequestedFlavor flavors flavorId model, Cmd.none, SharedMsg.NoOp )
+        GotFlavorsOrVolumeQuota ->
+            -- SharedModel just updated with new flavors or volume quota, so a flavor the page URL asked for can be
+            -- found, and the root disk default, which depends on both, can be chosen.
+            let
+                withRequestedFlavor =
+                    case ( model.requestedFlavorId, RDPP.toMaybe project.flavors ) of
+                        ( Just flavorId, Just flavors ) ->
+                            resolveRequestedFlavor flavors flavorId model
 
-                _ ->
-                    ( model, Cmd.none, SharedMsg.NoOp )
+                        _ ->
+                            model
+            in
+            ( withRootDiskDefault project withRequestedFlavor, Cmd.none, SharedMsg.NoOp )
 
         GotNetworkUuid maybeNetworkUuid ->
             ( { model | networkUuid = maybeNetworkUuid }, Cmd.none, SharedMsg.NoOp )
@@ -1234,6 +1253,45 @@ maxCreatableCount context project model flavor computeQuota volumeQuota =
         |> FlavorLimits.maxCount
         |> Maybe.map (min countAvailPerApp)
         |> Maybe.withDefault countAvailPerApp
+
+
+{-| Until the user or the page URL chooses a root disk option, choose it for them, and record it as the
+field's default so the page's own choice stays out of the URL.
+
+Nova's default policy refuses image-backed servers on flavors with no root disk, so these get a custom disk size large enough for the image, within the volume capacity left. Other flavors, and zero-disk flavors when no size fits, get the image default.
+
+-}
+withRootDiskDefault : Project -> Model -> Model
+withRootDiskDefault project model =
+    if model.rootDiskChosen then
+        model
+
+    else
+        withFormDefault volumeFormFieldKey
+            { model
+                | volSizeTextInput =
+                    case ( getSelectedFlavorMaybe model project.flavors, RDPP.toMaybe project.volumeQuota ) of
+                        ( Just flavor, Just volumeQuota ) ->
+                            if flavor.disk_root == 0 && canLaunchVolBacked project model volumeQuota then
+                                let
+                                    sizeGb =
+                                        max defaultVolSizeGB (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)
+                                in
+                                Just <|
+                                    ValidNumericTextInput <|
+                                        case OSQuotas.volumeQuotaAvail volumeQuota |> Tuple.second of
+                                            OSTypes.Limit sizeGbAvail ->
+                                                min sizeGbAvail sizeGb
+
+                                            OSTypes.Unlimited ->
+                                                sizeGb
+
+                            else
+                                Nothing
+
+                        _ ->
+                            Nothing
+            }
 
 
 view : View.Types.Context -> Project -> Time.Posix -> Model -> Element.Element Msg
@@ -1816,6 +1874,11 @@ view context project currentTime model =
         ]
 
 
+defaultVolSizeGB : Int
+defaultVolSizeGB =
+    10
+
+
 {-| The root disk size box, given the most GB the volume quota leaves and the size to suggest.
 -}
 rootDiskSizeInputParams : Maybe Int -> Maybe Int -> NumericTextInputParams
@@ -1828,8 +1891,10 @@ rootDiskSizeInputParams maxVal defaultVal =
     }
 
 
-volBackedPrompt : Project -> View.Types.Context -> Model -> OSTypes.VolumeQuota -> OSTypes.Flavor -> Element.Element Msg
-volBackedPrompt project context model volumeQuota flavor =
+{-| Whether the volume quota leaves room for a volume-backed root disk large enough for the image.
+-}
+canLaunchVolBacked : Project -> Model -> OSTypes.VolumeQuota -> Bool
+canLaunchVolBacked project model volumeQuota =
     let
         ( volumeCountAvail, volumeSizeGbAvail ) =
             OSQuotas.volumeQuotaAvail volumeQuota
@@ -1845,20 +1910,19 @@ volBackedPrompt project context model volumeQuota flavor =
         canLaunchVolBackedSizeGb =
             case volumeSizeGbAvail of
                 OSTypes.Limit l ->
-                    l >= 2
+                    l >= max 2 (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)
 
                 OSTypes.Unlimited ->
                     True
-
-        canLaunchVolBacked =
-            canLaunchVolBackedCount && canLaunchVolBackedSizeGb
-
-        defaultVolSizeGB =
-            10
     in
+    canLaunchVolBackedCount && canLaunchVolBackedSizeGb
+
+
+volBackedPrompt : Project -> View.Types.Context -> Model -> OSTypes.VolumeQuota -> OSTypes.Flavor -> Element.Element Msg
+volBackedPrompt project context model volumeQuota flavor =
     Element.column [ Element.spacing spacer.px12 ]
         [ Text.strong "Choose a root disk size"
-        , if canLaunchVolBacked then
+        , if canLaunchVolBacked project model volumeQuota then
             let
                 flavorRootDiskSize =
                     flavor.disk_root
@@ -1936,6 +2000,9 @@ volBackedPrompt project context model volumeQuota flavor =
 
             Just volSizeTextInput ->
                 let
+                    ( _, volumeSizeGbAvail ) =
+                        OSQuotas.volumeQuotaAvail volumeQuota
+
                     defaultVolNumericInputParams =
                         rootDiskSizeInputParams
                             (case volumeSizeGbAvail of
@@ -3280,18 +3347,23 @@ userDataInput context model =
         ]
 
 
+minimumImageSizeGb : Project -> OSTypes.ImageUuid -> Maybe Int
+minimumImageSizeGb project imageUuid =
+    Maybe.map
+        (\image ->
+            Basics.max
+                (image.size |> Maybe.withDefault 0 |> Helpers.Units.bytesToGiB)
+                (image.minDiskGB |> Maybe.withDefault 0)
+        )
+        (GetterSetters.imageLookup project imageUuid)
+
+
 compareDiskSize : Project -> Model -> Helpers.ValidationResult.ValidationResult Int
 compareDiskSize project model =
     let
         minimumImageSize : Maybe Int
         minimumImageSize =
-            Maybe.map
-                (\image ->
-                    Basics.max
-                        (image.size |> Maybe.withDefault 0 |> Helpers.Units.bytesToGiB)
-                        (image.minDiskGB |> Maybe.withDefault 0)
-                )
-                (GetterSetters.imageLookup project model.imageUuid)
+            minimumImageSizeGb project model.imageUuid
 
         selectedDiskSize : Maybe Int
         selectedDiskSize =

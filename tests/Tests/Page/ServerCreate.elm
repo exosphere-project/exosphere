@@ -1,4 +1,4 @@
-module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, linkCopyMessageSuite, linkCopySuite, ownUrlSuite, sharedLinkSuite)
+module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, linkCopyMessageSuite, linkCopySuite, ownUrlSuite, rootDiskDefaultSuite, sharedLinkSuite)
 
 import Dict
 import Expect
@@ -13,6 +13,7 @@ import Test exposing (Test, describe, test)
 import Time
 import Types.Defaults
 import Types.HelperTypes exposing (FloatingIpAssignmentStatus(..), FloatingIpOption(..), FloatingIpReuseOption(..), SelectedFlavor(..))
+import Types.Project exposing (Project, ProjectSecret(..))
 import Types.View exposing (ProjectViewConstructor(..), ViewState(..))
 import Url
 
@@ -58,6 +59,7 @@ untouchedForm =
         , count = 1
         , selectedFlavor = DefaultFlavorSelection
         , volSizeTextInput = Nothing
+        , rootDiskChosen = False
         , userDataTemplate = "#cloud-config\n"
         , networkUuid = Nothing
         , showAdvancedOptions = False
@@ -107,9 +109,9 @@ formFieldsSuite =
                 [ ( "name", { untouchedForm | serverName = "web 1+é" } )
                 , ( "count", { untouchedForm | count = 3 } )
                 , ( "flavor", { untouchedForm | selectedFlavor = WithSelectedFlavor bigFlavor } )
-                , ( "volume size", { untouchedForm | volSizeTextInput = Just (ValidNumericTextInput 40) } )
-                , ( "an emptied volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "") } )
-                , ( "an invalid volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "4x") } )
+                , ( "volume size", { untouchedForm | volSizeTextInput = Just (ValidNumericTextInput 40), rootDiskChosen = True } )
+                , ( "an emptied volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput ""), rootDiskChosen = True } )
+                , ( "an invalid volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "4x"), rootDiskChosen = True } )
                 , ( "network", { untouchedForm | networkUuid = Just "net-1", showAdvancedOptions = True } )
                 , ( "no floating IP", { untouchedForm | floatingIpCreationOption = DoNotUseFloatingIp, showAdvancedOptions = True } )
                 , ( "a new floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp CreateNewFloatingIp Unknown, showAdvancedOptions = True } )
@@ -586,4 +588,203 @@ linkCopyMessageSuite =
                 Expect.equal
                     "Couldn't copy the link. Copy it from the box below. Anyone already logged in to this project can use it to open this form with your current choices filled in. Each person who uses it creates their own instance."
                     (message False untouched)
+        ]
+
+
+{-| Data as it is once it has loaded.
+-}
+haveData : a -> RDPP.RemoteDataPlusPlus x a
+haveData data =
+    RDPP.setData (RDPP.DoHave data (Time.millisToPosix 0)) RDPP.empty
+
+
+diskFlavor : OSTypes.FlavorId -> Int -> OSTypes.Flavor
+diskFlavor id diskRootGb =
+    let
+        flavor_ =
+            flavor id 1
+    in
+    { flavor_ | disk_root = diskRootGb }
+
+
+zeroDiskFlavor : OSTypes.Flavor
+zeroDiskFlavor =
+    diskFlavor "zero-disk" 0
+
+
+flavorWithDisk : OSTypes.Flavor
+flavorWithDisk =
+    diskFlavor "with-disk" 20
+
+
+{-| An image that needs a 3 GB root disk.
+-}
+image : OSTypes.Image
+image =
+    { name = "Ubuntu"
+    , status = OSTypes.ImageActive
+    , uuid = "image-uuid"
+    , size = Nothing
+    , checksum = Nothing
+    , diskFormat = Nothing
+    , containerFormat = Nothing
+    , tags = []
+    , projectUuid = "project-uuid"
+    , visibility = OSTypes.ImagePublic
+    , additionalProperties = Dict.empty
+    , createdAt = Time.millisToPosix 0
+    , osDistro = Nothing
+    , osVersion = Nothing
+    , protected = False
+    , imageType = Nothing
+    , minDiskGB = Just 3
+    }
+
+
+{-| A project whose volume quota leaves the given number of GB, once the quota has arrived.
+-}
+project : Maybe Int -> Project
+project volumeGbAvail =
+    { secret = NoProjectSecret
+    , auth =
+        { catalog = []
+        , project = { name = "Project One", uuid = "project-uuid" }
+        , projectDomain = { name = "Default", uuid = "project-domain-uuid" }
+        , user = { name = "user-one", uuid = "user-uuid" }
+        , userDomain = { name = "Default", uuid = "user-domain-uuid" }
+        , expiresAt = Time.millisToPosix 0
+        , tokenValue = "token"
+        }
+    , region = Nothing
+    , endpoints =
+        { cinder = "https://openstack.example/cinder"
+        , glance = "https://openstack.example/glance"
+        , keystone = "https://openstack.example/keystone/v3"
+        , manila = Nothing
+        , nova = "https://openstack.example/nova"
+        , neutron = "https://openstack.example/neutron"
+        , placement = Nothing
+        , jetstream2Accounting = Nothing
+        , designate = Nothing
+        , swift = Nothing
+        , s3 = Nothing
+        }
+    , description = Nothing
+    , images = haveData [ image ]
+    , servers = RDPP.empty
+    , serverEvents = Dict.empty
+    , serverExoActions = Dict.empty
+    , serverSecurityGroups = Dict.empty
+    , serverVolumeAttachments = Dict.empty
+    , serverVolumeActions = Dict.empty
+    , serverActionRequestQueue = Dict.empty
+    , shares = RDPP.empty
+    , shareAccessRules = Dict.empty
+    , shareExportLocations = Dict.empty
+    , shareTypes = RDPP.empty
+    , objectStorageContainers = RDPP.empty
+    , objectStorageListings = Dict.empty
+    , objectStorageContainerMetadata = Dict.empty
+    , ec2Credentials = RDPP.empty
+    , objectStorageUploads = []
+    , flavors = haveData [ zeroDiskFlavor, flavorWithDisk ]
+    , keypairs = RDPP.empty
+    , volumes = RDPP.empty
+    , volumeSnapshots = RDPP.empty
+    , networks = RDPP.empty
+    , autoAllocatedNetworkUuid = RDPP.empty
+    , floatingIps = RDPP.empty
+    , dnsRecordSets = RDPP.empty
+    , ports = RDPP.empty
+    , securityGroups = RDPP.empty
+    , securityGroupActions = Dict.empty
+    , registeredLimits = RDPP.empty
+    , projectLimits = RDPP.empty
+    , projectUsages = RDPP.empty
+    , computeQuota = RDPP.empty
+    , volumeQuota =
+        case volumeGbAvail of
+            Just gb ->
+                haveData
+                    { volumes = { inUse = 0, limit = OSTypes.Limit 10 }
+                    , gigabytes = { inUse = 0, limit = OSTypes.Limit gb }
+                    }
+
+            Nothing ->
+                RDPP.empty
+    , networkQuota = RDPP.empty
+    , shareQuota = RDPP.empty
+    , serverImages = []
+    , jetstream2Allocations = RDPP.empty
+    , knownUsernames = Dict.empty
+    }
+
+
+{-| The form for an image that needs a 3 GB root disk, as `init` leaves it before the root disk default.
+-}
+formWithFlavor : SelectedFlavor -> Page.ServerCreate.Model
+formWithFlavor selectedFlavor =
+    { untouchedForm | imageUuid = image.uuid, imageName = image.name, selectedFlavor = selectedFlavor }
+
+
+rootDiskDefaultSuite : Test
+rootDiskDefaultSuite =
+    describe "Defaulting to a volume-backed root disk for a flavor with no root disk"
+        [ test "a zero-disk flavor preselected before the quota arrives gets a custom disk size once it arrives" <|
+            \() ->
+                formWithFlavor DefaultFlavorSelection
+                    |> Page.ServerCreate.withRootDiskDefault (project Nothing)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 10))
+        , test "a zero-disk flavor picked before the quota arrives gets a custom disk size once it arrives" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project Nothing)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 10))
+        , test "a user who picked the image default keeps it when the quota refreshes" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    -- What `update` does when the user picks the image default
+                    |> (\m -> { m | volSizeTextInput = Nothing, rootDiskChosen = True })
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal Nothing
+        , test "switching from a zero-disk flavor to one with a disk goes back to the image default" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> (\m -> { m | selectedFlavor = WithSelectedFlavor flavorWithDisk })
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal Nothing
+        , test "the custom disk size fits the volume capacity left" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 5))
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 5))
+        , test "no custom disk size when the capacity left is too small for the image" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 2))
+                    |> .volSizeTextInput
+                    |> Expect.equal Nothing
+        , test "the custom disk size the form picks stays out of the URL" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> Page.ServerCreate.formFields
+                    |> Dict.get "volume"
+                    |> Expect.equal Nothing
+        , test "a disk size from the page URL is kept" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.applyFormFields Nothing (Dict.fromList [ ( "volume", "30" ) ])
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 30))
         ]
