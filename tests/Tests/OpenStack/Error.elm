@@ -1,4 +1,4 @@
-module Tests.OpenStack.Error exposing (decodeSynchronousOpenStackAPIErrorSuite)
+module Tests.OpenStack.Error exposing (decodeSynchronousOpenStackAPIErrorSuite, isQuotaErrorSuite)
 
 import Expect
 import Json.Decode as Decode
@@ -44,4 +44,20 @@ decodeSynchronousOpenStackAPIErrorSuite =
                                         }
                                       }"""
                     )
+        ]
+
+
+isQuotaErrorSuite : Test
+isQuotaErrorSuite =
+    describe "Tell quota errors from other errors"
+        [ test "Nova quota exceeded" <|
+            \_ ->
+                OSError.isQuotaError
+                    """{"forbidden": {"code": 403, "message": "Quota exceeded for cores: Requested 4, but already used 8 of 10 cores"}}"""
+                    |> Expect.equal True
+        , test "Nova refusing an image-backed server on a zero-disk flavor" <|
+            \_ ->
+                OSError.isQuotaError
+                    """{"forbidden": {"code": 403, "message": "Only volume-backed servers are allowed for flavors with zero disk."}}"""
+                    |> Expect.equal False
         ]

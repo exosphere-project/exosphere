@@ -1,4 +1,4 @@
-module OpenStack.Error exposing (ErrorDomain(..), fieldForErrorDomain, synchronousErrorJsonDecoder)
+module OpenStack.Error exposing (ErrorDomain(..), fieldForErrorDomain, isQuotaError, synchronousErrorJsonDecoder)
 
 import Dict
 import Json.Decode as Decode
@@ -37,3 +37,10 @@ synchronousErrorJsonDecoder =
                     Nothing ->
                         Decode.fail "Could not find an error message and code in JSON response"
             )
+
+
+{-| Whether an OpenStack API error response is about a quota, e.g. Nova's "Quota exceeded for cores".
+-}
+isQuotaError : String -> Bool
+isQuotaError responseBody =
+    String.contains "quota" (String.toLower responseBody)

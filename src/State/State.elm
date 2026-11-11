@@ -2624,8 +2624,16 @@ processProjectSpecificMsg outerModel project msg =
 
                                 _ ->
                                     outerModel
+
+                        -- The quota hint is misleading for anything other than a quota error
+                        newErrorContext =
+                            if OpenStack.Error.isQuotaError httpError.body then
+                                errorContext
+
+                            else
+                                { errorContext | recoveryHint = Nothing }
                     in
-                    processProjectSynchronousApiError sharedModel errorContext httpError
+                    processProjectSynchronousApiError sharedModel newErrorContext httpError
                         |> mapToOuterMsg
                         |> mapToOuterModel newOuterModel
 
