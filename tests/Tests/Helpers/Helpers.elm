@@ -1,8 +1,15 @@
-module Tests.Helpers.Helpers exposing (hostnameSuite, stringIsUuidOrDefaultSuite)
+module Tests.Helpers.Helpers exposing (automaticFloatingIpOptionSuite, hostnameSuite, stringIsUuidOrDefaultSuite)
 
 import Expect
 import Helpers.Helpers as Helpers
+import OpenStack.Types as OSTypes
 import Test exposing (Test, describe, test)
+import Types.HelperTypes
+    exposing
+        ( FloatingIpAssignmentStatus(..)
+        , FloatingIpOption(..)
+        , FloatingIpReuseOption(..)
+        )
 
 
 stringIsUuidOrDefaultSuite : Test
@@ -71,3 +78,47 @@ hostnameSuite =
                     (\_ -> Expect.equal (Helpers.sanitizeHostname hostname) expect)
             )
             testCases
+
+
+automaticFloatingIpOptionSuite : Test
+automaticFloatingIpOptionSuite =
+    let
+        network : { isShared : Bool, isExternal : Bool } -> OSTypes.Network
+        network { isShared, isExternal } =
+            { uuid = "deadbeef-dead-dead-dead-beefbeefbeef"
+            , name = "some-network"
+            , adminStateUp = True
+            , status = "ACTIVE"
+            , isExternal = isExternal
+            , isShared = isShared
+            }
+
+        projectNetwork =
+            network { isShared = False, isExternal = False }
+    in
+    describe "Deciding whether the Automatic option assigns a floating IP"
+        [ test "a private address gets a floating IP" <|
+            \_ ->
+                Helpers.automaticFloatingIpOption [ ( "192.168.1.10", Just projectNetwork ) ]
+                    |> Expect.equal (UseFloatingIp CreateNewFloatingIp Attemptable)
+        , test "a private address does not wait for its network" <|
+            \_ ->
+                Helpers.automaticFloatingIpOption [ ( "10.0.0.10", Nothing ) ]
+                    |> Expect.equal (UseFloatingIp CreateNewFloatingIp Attemptable)
+        , test "a public address on a shared network gets none" <|
+            \_ ->
+                Helpers.automaticFloatingIpOption [ ( "149.165.150.10", Just (network { isShared = True, isExternal = False }) ) ]
+                    |> Expect.equal DoNotUseFloatingIp
+        , test "a public address on an external network gets none" <|
+            \_ ->
+                Helpers.automaticFloatingIpOption [ ( "149.165.150.10", Just (network { isShared = False, isExternal = True }) ) ]
+                    |> Expect.equal DoNotUseFloatingIp
+        , test "a public address on the project's own network gets a floating IP" <|
+            \_ ->
+                Helpers.automaticFloatingIpOption [ ( "89.47.49.98", Just projectNetwork ) ]
+                    |> Expect.equal (UseFloatingIp CreateNewFloatingIp Attemptable)
+        , test "a public address on a network not loaded yet waits" <|
+            \_ ->
+                Helpers.automaticFloatingIpOption [ ( "89.47.49.98", Nothing ) ]
+                    |> Expect.equal Automatic
+        ]

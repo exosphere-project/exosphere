@@ -1,6 +1,7 @@
 module Helpers.Helpers exposing
     ( alwaysRegex
     , appVersionUpdateBanner
+    , automaticFloatingIpOption
     , currentAppVersion
     , decodeFloatingIpOption
     , getNewFloatingIpOption
@@ -303,15 +304,18 @@ getNewFloatingIpOption project osServer floatingIpOption =
         case floatingIpOption of
             Automatic ->
                 if isDoneBuilding && hasPort then
-                    if
-                        GetterSetters.getServerFixedIps project osServer.uuid
-                            |> List.map ipv4AddressInRfc1918Space
-                            |> List.member (Ok HelperTypes.PublicNonRfc1918Space)
-                    then
-                        DoNotUseFloatingIp
-
-                    else
-                        UseFloatingIp CreateNewFloatingIp Attemptable
+                    let
+                        networks =
+                            RDPP.withDefault [] project.networks
+                    in
+                    GetterSetters.getServerPorts project osServer.uuid
+                        |> List.concatMap
+                            (\port_ ->
+                                List.map
+                                    (\ip -> ( ip, List.Extra.find (\network -> network.uuid == port_.networkUuid) networks ))
+                                    port_.fixedIps
+                            )
+                        |> automaticFloatingIpOption
 
                 else
                     Automatic
@@ -330,6 +334,37 @@ getNewFloatingIpOption project osServer floatingIpOption =
             DoNotUseFloatingIp ->
                 -- This is a terminal state
                 DoNotUseFloatingIp
+
+
+{-| Decide the Automatic floating IP option from a server's fixed IPs, each with the network it is on if known.
+
+A public address on a shared or external network is already reachable, so the server gets no floating IP. As a heuristic, a network that isn't shared or external is treated as the project's own, which usually means its public-range address sits behind the project's router like a private address, so the server gets one. While the network of a public address is unknown, keep waiting.
+
+-}
+automaticFloatingIpOption : List ( OSTypes.IpAddressValue, Maybe OSTypes.Network ) -> FloatingIpOption
+automaticFloatingIpOption fixedIps =
+    let
+        publicAddressNetworks =
+            fixedIps
+                |> List.filter (\( ip, _ ) -> ipv4AddressInRfc1918Space ip == Ok HelperTypes.PublicNonRfc1918Space)
+                |> List.map Tuple.second
+
+        onSharedOrExternalNetwork maybeNetwork =
+            case maybeNetwork of
+                Just network ->
+                    network.isShared || network.isExternal
+
+                Nothing ->
+                    False
+    in
+    if List.any onSharedOrExternalNetwork publicAddressNetworks then
+        DoNotUseFloatingIp
+
+    else if List.member Nothing publicAddressNetworks then
+        Automatic
+
+    else
+        UseFloatingIp CreateNewFloatingIp Attemptable
 
 
 ipv4AddressInRfc1918Space : OSTypes.IpAddressValue -> Result String HelperTypes.IPv4AddressPublicRoutability

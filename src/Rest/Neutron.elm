@@ -877,12 +877,13 @@ networksDecoder =
 
 networkDecoder : Decode.Decoder OSTypes.Network
 networkDecoder =
-    Decode.map5 OSTypes.Network
+    Decode.map6 OSTypes.Network
         (Decode.field "id" Decode.string)
         (Decode.field "name" Decode.string)
         (Decode.field "admin_state_up" Decode.bool)
         (Decode.field "status" Decode.string)
         (Decode.field "router:external" Decode.bool)
+        (Decode.field "shared" Decode.bool)
 
 
 floatingIpsDecoder : Decode.Decoder (List OSTypes.FloatingIp)
@@ -931,7 +932,7 @@ portsDecoder =
 
 portDecoder : Decode.Decoder OSTypes.Port
 portDecoder =
-    Decode.map5 OSTypes.Port
+    Decode.map6 OSTypes.Port
         (Decode.field "id" Decode.string)
         (Decode.field "device_id" Decode.string)
         (Decode.field "admin_state_up" Decode.bool)
@@ -939,6 +940,7 @@ portDecoder =
         (Decode.field "fixed_ips"
             (Decode.list (Decode.field "ip_address" Decode.string))
         )
+        (Decode.field "network_id" Decode.string)
 
 
 securityGroupsDecoder : Decode.Decoder (List OSTypes.SecurityGroup)

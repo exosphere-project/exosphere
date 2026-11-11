@@ -145,6 +145,10 @@ stepServerRequestNetworks time project server =
             && (case
                     Helpers.getNewFloatingIpOption project server.osProps server.exoProps.floatingIpCreationOption
                 of
+                    -- Automatic needs networks to tell a public address on the project's own network from one on a shared network
+                    Automatic ->
+                        True
+
                     UseFloatingIp _ Attemptable ->
                         True
 
