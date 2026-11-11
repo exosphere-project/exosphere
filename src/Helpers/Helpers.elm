@@ -26,6 +26,7 @@ module Helpers.Helpers exposing
     , serverOrigin
     , serverResourceQtys
     , serviceCatalogToEndpoints
+    , sharedExternalNetworkOptions
     , specialActionContexts
     , stringIsUuidOrDefault
     , stripTimeSinceBootFromLogLine
@@ -571,12 +572,33 @@ newServerNetworkOptions project =
                                     NetworksLoading
 
                                 ( RDPP.NotLoading _, [] ) ->
-                                    NoneAvailable
+                                    sharedExternalNetworkOptions (RDPP.withDefault [] project.networks)
 
                                 ( RDPP.NotLoading _, _ :: _ ) ->
                                     ManualNetworkSelection
                             )
                     )
+
+
+{-| Last resort when a project has no network of its own: a network that is both external and shared.
+
+Some clouds, like OVH, attach instances directly to such a network and give them public addresses.
+
+-}
+sharedExternalNetworkOptions : List OSTypes.Network -> NewServerNetworkOptions
+sharedExternalNetworkOptions networks =
+    case
+        networks
+            |> List.filter (\n -> n.status == "ACTIVE" && n.adminStateUp && n.isExternal && n.isShared)
+    of
+        [] ->
+            NoneAvailable
+
+        [ network ] ->
+            AutoSelectedNetwork network.uuid
+
+        _ :: _ :: _ ->
+            ManualNetworkSelection
 
 
 customWorkflowPropsDecoder : Decode.Decoder CustomWorkflowSource

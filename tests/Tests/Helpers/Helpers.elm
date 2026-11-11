@@ -1,4 +1,4 @@
-module Tests.Helpers.Helpers exposing (automaticFloatingIpOptionSuite, hostnameSuite, ipv4AddressInRfc1918SpaceSuite, stringIsUuidOrDefaultSuite)
+module Tests.Helpers.Helpers exposing (automaticFloatingIpOptionSuite, hostnameSuite, ipv4AddressInRfc1918SpaceSuite, sharedExternalNetworkOptionsSuite, stringIsUuidOrDefaultSuite)
 
 import Expect
 import Helpers.Helpers as Helpers
@@ -11,6 +11,7 @@ import Types.HelperTypes
         , FloatingIpReuseOption(..)
         , IPv4AddressPublicRoutability(..)
         )
+import Types.Server exposing (NewServerNetworkOptions(..))
 
 
 stringIsUuidOrDefaultSuite : Test
@@ -144,4 +145,45 @@ ipv4AddressInRfc1918SpaceSuite =
             \_ ->
                 Helpers.ipv4AddressInRfc1918Space "172.32.0.10"
                     |> Expect.equal (Ok PublicNonRfc1918Space)
+        ]
+
+
+sharedExternalNetworkOptionsSuite : Test
+sharedExternalNetworkOptionsSuite =
+    let
+        extNet : OSTypes.Network
+        extNet =
+            { uuid = "ext-net-uuid"
+            , name = "Ext-Net"
+            , adminStateUp = True
+            , status = "ACTIVE"
+            , isExternal = True
+            , isShared = True
+            }
+    in
+    describe "Falling back to a shared external network when the project has no network of its own"
+        [ test "one shared external network is selected automatically" <|
+            \_ ->
+                Helpers.sharedExternalNetworkOptions [ extNet ]
+                    |> Expect.equal (AutoSelectedNetwork "ext-net-uuid")
+        , test "several shared external networks need a manual choice" <|
+            \_ ->
+                Helpers.sharedExternalNetworkOptions [ extNet, { extNet | uuid = "other-net-uuid", name = "Other-Net" } ]
+                    |> Expect.equal ManualNetworkSelection
+        , test "an external network that is not shared is not used" <|
+            \_ ->
+                Helpers.sharedExternalNetworkOptions [ { extNet | isShared = False } ]
+                    |> Expect.equal NoneAvailable
+        , test "a shared external network that is not active is not used" <|
+            \_ ->
+                Helpers.sharedExternalNetworkOptions [ { extNet | status = "DOWN" } ]
+                    |> Expect.equal NoneAvailable
+        , test "a shared external network that is administratively down is not used" <|
+            \_ ->
+                Helpers.sharedExternalNetworkOptions [ { extNet | adminStateUp = False } ]
+                    |> Expect.equal NoneAvailable
+        , test "no networks at all leaves none available" <|
+            \_ ->
+                Helpers.sharedExternalNetworkOptions []
+                    |> Expect.equal NoneAvailable
         ]
