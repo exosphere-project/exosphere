@@ -60,6 +60,7 @@ untouchedForm =
         , keypairName = Just "my-key"
         , keypairChosen = False
         , securityGroupUuid = Just "sg-default"
+        , securityGroupFromUrl = False
         , deployGuacamole = Just True
         , deployDesktopEnvironment = False
         , installOperatingSystemUpdates = True
@@ -108,6 +109,7 @@ formFieldsSuite =
                 , ( "an existing floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp (UseExistingFloatingIp "ip-1") Unknown, showAdvancedOptions = True } )
                 , ( "another key", { untouchedForm | keypairName = Just "other-key", keypairChosen = True } )
                 , ( "no key, where the form chose one", { untouchedForm | keypairName = Nothing, keypairChosen = True } )
+                , ( "another security group", { untouchedForm | securityGroupUuid = Just "sg-web", securityGroupFromUrl = True } )
                 , ( "no security group, where the form chose one", { untouchedForm | securityGroupUuid = Nothing } )
                 , ( "desktop environment", { untouchedForm | deployDesktopEnvironment = True } )
                 , ( "skip operating system updates", { untouchedForm | installOperatingSystemUpdates = False, showAdvancedOptions = True } )
@@ -219,6 +221,32 @@ formFieldsSuite =
             \_ ->
                 Expect.equal False
                     (Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "osupdates" "true") untouchedForm).showAdvancedOptions
+        , describe "a security group from a link"
+            (let
+                fromLink =
+                    Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "securitygroup" "sg-web") untouchedForm
+
+                groupsArrive =
+                    Page.ServerCreate.withDefaultSecurityGroup (Just "sg-default")
+             in
+             [ test "shows the security group picker" <|
+                \_ -> Expect.equal True fromLink.securityGroupFromUrl
+             , test "stays chosen and in the URL when the project has it" <|
+                \_ ->
+                    Expect.equal ( Just "sg-web", Dict.singleton "securitygroup" "sg-web" )
+                        (fromLink
+                            |> groupsArrive [ "sg-default", "sg-web" ]
+                            |> (\model -> ( model.securityGroupUuid, Page.ServerCreate.formFields model ))
+                        )
+             , test "falls back to the default, out of the URL, when the project lacks it" <|
+                \_ ->
+                    Expect.equal ( Just "sg-default", Dict.empty )
+                        (fromLink
+                            |> groupsArrive [ "sg-default" ]
+                            |> (\model -> ( model.securityGroupUuid, Page.ServerCreate.formFields model ))
+                        )
+             ]
+            )
         , describe "a value the form cannot use leaves the field as it was"
             (List.map
                 (\( key, value ) ->

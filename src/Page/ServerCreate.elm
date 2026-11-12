@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, update, view, withDefaultKeypair, withFormDefault, withFormDefaults)
+module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults)
 
 import Dict exposing (Dict)
 import Element
@@ -105,9 +105,19 @@ type Msg
 
 init : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
 init context project params =
+    let
+        withLoadedSecurityGroups model =
+            case project.securityGroups.data of
+                RDPP.DoHave securityGroups _ ->
+                    withProjectSecurityGroups context project securityGroups model
+
+                _ ->
+                    model
+    in
     initialForm context project params
         |> withFormDefaults
         |> applyFormFields (RDPP.toMaybe project.flavors) params.formFields
+        |> withLoadedSecurityGroups
 
 
 initialForm : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
@@ -134,6 +144,7 @@ initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGua
 
             _ ->
                 Nothing
+    , securityGroupFromUrl = False
     , deployGuacamole = deployGuacamole
     , deployDesktopEnvironment = False
     , installOperatingSystemUpdates = True
@@ -211,15 +222,15 @@ encodeFormFields model =
 
 {-| Apply form fields from the page URL. Each value is a request: a count or option the form cannot
 read leaves the field as it was, and a flavor waits in `requestedFlavorId` until the project's flavors
-load, then falls back to the default if the form does not offer it. A network, key, security group or
-floating IP is taken as given, even one the project lacks, for OpenStack to reject on create.
+load, then falls back to the default if the form does not offer it. A security group the picker does
+not offer falls back to the default once the project's groups load, in `withDefaultSecurityGroup`. A
+network, key or floating IP is taken as given, even one the project lacks, for OpenStack to reject on create.
 
 A link that changes a field under Advanced Options opens them, so that nothing the link set applies
 out of sight. That includes turning Guacamole off, which the app's own links never do.
 
-TODO: Revalidate the form as the project's networks, keys, security groups and floating IPs arrive:
-flag a value from the URL that the project lacks and block Create, rather than leaving OpenStack to
-reject each instance.
+TODO: Revalidate the form as the project's networks, keys and floating IPs arrive: flag a value from
+the URL that the project lacks and block Create, rather than leaving OpenStack to reject each instance.
 
 -}
 applyFormFields : Maybe (List OSTypes.Flavor) -> Dict String String -> Model -> Model
@@ -258,6 +269,43 @@ applyFormFields maybeFlavors fields model =
 advancedOptionKeys : List String
 advancedOptionKeys =
     [ "osupdates", "network", "floatingip" ]
+
+
+{-| Record the project's default security group as the field's default, as the project's groups arrive,
+and choose it unless the page URL or the user chose a group the picker offers. Any other group, such
+as one in a link from another project, falls back to the default rather than failing Create or
+applying while the picker shows nothing chosen.
+-}
+withDefaultSecurityGroup : Maybe OSTypes.SecurityGroupUuid -> List OSTypes.SecurityGroupUuid -> Model -> Model
+withDefaultSecurityGroup defaultSecurityGroupUuid offeredSecurityGroupUuids model =
+    let
+        withDefault =
+            { model | defaultFormFields = Dict.update "securitygroup" (\_ -> defaultSecurityGroupUuid) model.defaultFormFields }
+
+        chosenGroupOffered =
+            case model.securityGroupUuid of
+                Just securityGroupUuid ->
+                    List.member securityGroupUuid offeredSecurityGroupUuids
+
+                Nothing ->
+                    False
+    in
+    if chosenGroupOffered then
+        withDefault
+
+    else
+        { withDefault | securityGroupUuid = defaultSecurityGroupUuid }
+
+
+withProjectSecurityGroups : View.Types.Context -> Project -> List OSTypes.SecurityGroup -> Model -> Model
+withProjectSecurityGroups context project securityGroups =
+    let
+        defaults =
+            List.filter (isDefaultSecurityGroup context project) securityGroups
+    in
+    withDefaultSecurityGroup
+        (defaults |> List.head |> Maybe.map .uuid)
+        (List.map .uuid (defaults ++ List.filter (securityGroupTaggedAs securityGroupExoTags.preset) securityGroups))
 
 
 type alias FormFieldCodec =
@@ -402,7 +450,12 @@ formFieldCodecs =
       }
     , { key = "securitygroup"
       , encode = .securityGroupUuid
-      , decode = \_ value model -> { model | securityGroupUuid = nonEmpty value }
+      , decode =
+            \_ value model ->
+                { model
+                    | securityGroupUuid = nonEmpty value
+                    , securityGroupFromUrl = not (String.isEmpty value)
+                }
       }
     , boolFormField "desktop" .deployDesktopEnvironment (\value model -> { model | deployDesktopEnvironment = value })
     , boolFormField "osupdates" .installOperatingSystemUpdates (\value model -> { model | installOperatingSystemUpdates = value })
@@ -664,19 +717,7 @@ updateForm msg { viewContext } project model =
             ( { model | securityGroupUuid = maybeSecurityGroupUuid }, Cmd.none, SharedMsg.NoOp )
 
         GotSecurityGroups securityGroups ->
-            -- SharedModel just updated with new security groups. If we don't have anything selected yet, choose the default.
-            if model.securityGroupUuid == Nothing then
-                let
-                    defaultSecurityGroupUuid =
-                        securityGroups
-                            |> List.filter (isDefaultSecurityGroup viewContext project)
-                            |> List.head
-                            |> Maybe.map .uuid
-                in
-                ( withFormDefault "securitygroup" { model | securityGroupUuid = defaultSecurityGroupUuid }, Cmd.none, SharedMsg.NoOp )
-
-            else
-                ( model, Cmd.none, SharedMsg.NoOp )
+            ( withProjectSecurityGroups viewContext project securityGroups model, Cmd.none, SharedMsg.NoOp )
 
         GotDeployGuacamole maybeDeployGuacamole ->
             ( { model | deployGuacamole = maybeDeployGuacamole }, Cmd.none, SharedMsg.NoOp )
@@ -1261,7 +1302,8 @@ view context project currentTime model =
               else
                 -- No keypairs, so show this further down in advanced options
                 Element.none
-            , if context.experimentalFeaturesEnabled then
+            , -- A group a link chose shows even without experimental features, rather than applying out of sight.
+              if context.experimentalFeaturesEnabled || model.securityGroupFromUrl then
                 securityGroupPicker context project model
 
               else
@@ -2495,6 +2537,7 @@ securityGroupPicker context project model =
 
         renderSecurityGroups securityGroups =
             let
+                -- `withProjectSecurityGroups` falls back to the default for any group not offered here.
                 presets =
                     securityGroups
                         |> List.filter (securityGroupTaggedAs securityGroupExoTags.preset)
