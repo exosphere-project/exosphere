@@ -29,6 +29,7 @@ import OpenStack.ServerNameValidator exposing (serverNameValidator)
 import OpenStack.Types as OSTypes exposing (securityGroupExoTags, securityGroupTaggedAs)
 import Page.QuotaUsage
 import Page.SecurityGroupRulesTable as SecurityGroupRulesTable
+import Process
 import Rest.Naming
 import Route
 import ServerDeploy exposing (cloudInitUserDataTemplate)
@@ -48,6 +49,7 @@ import Style.Widgets.Tag as Tag
 import Style.Widgets.Text as Text exposing (TextVariant(..))
 import Style.Widgets.ToggleTip
 import Style.Widgets.Validation exposing (FormErrorLevel(..), invalidMessage)
+import Task
 import Time
 import Types.Error exposing (HttpErrorWithBody)
 import Types.HelperTypes as HelperTypes
@@ -99,6 +101,7 @@ type Msg
     | GotWorkflowPath String
     | GotWorkflowInputLoseFocus
     | GotInjectOpenStackCredentials Bool
+    | GotUrlWriteDue Int
     | SharedMsg SharedMsg.SharedMsg
     | NoOp
 
@@ -160,6 +163,7 @@ initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGua
     , randomServerName = ""
     , requestedFlavorId = Nothing
     , defaultFormFields = Dict.empty
+    , urlWrite = 0
     }
 
 
@@ -608,23 +612,52 @@ getAllowedFlavors model projectFlavors =
 
 update : Msg -> SharedModel -> Project -> Model -> ( Model, Cmd Msg, SharedMsg.SharedMsg )
 update msg sharedModel project model =
-    let
-        ( newModel, cmd, sharedMsg ) =
-            updateForm msg sharedModel project model
-    in
-    ( newModel
-    , if routeParams newModel == routeParams model then
-        cmd
+    case msg of
+        GotUrlWriteDue urlWrite ->
+            if urlWrite == model.urlWrite then
+                ( model
+                , Route.replaceUrl sharedModel.viewContext <|
+                    Route.ProjectRoute (GetterSetters.projectIdentifier project) <|
+                        Route.ServerCreate (routeParams model)
+                , SharedMsg.NoOp
+                )
 
-      else
-        Cmd.batch
-            [ cmd
-            , Route.replaceUrl sharedModel.viewContext <|
-                Route.ProjectRoute (GetterSetters.projectIdentifier project) <|
-                    Route.ServerCreate (routeParams newModel)
-            ]
-    , sharedMsg
-    )
+            else
+                ( model, Cmd.none, SharedMsg.NoOp )
+
+        _ ->
+            let
+                ( newModel, cmd, sharedMsg ) =
+                    updateForm msg sharedModel project model
+            in
+            if routeParams newModel == routeParams model then
+                ( newModel, cmd, sharedMsg )
+
+            else
+                let
+                    awaitingWrite =
+                        { newModel | urlWrite = newModel.urlWrite + 1 }
+                in
+                ( awaitingWrite
+                , Cmd.batch
+                    [ cmd
+                    , Process.sleep urlWriteDelayMs
+                        |> Task.perform (\_ -> GotUrlWriteDue awaitingWrite.urlWrite)
+                    ]
+                , sharedMsg
+                )
+
+
+{-| How long the form waits for changes to stop before writing them to the page URL. Writing on every
+change lets a dragged slider or a held key exceed browsers' rate limits on `history.replaceState`:
+WebKit throws a SecurityError past 100 calls in 10 seconds (`perStateObjectTimeSpanLimit` in
+WebCore's History.cpp), which stops the Elm runtime running any further commands, and Blink & Gecko
+silently drop calls past 200, leaving the URL behind the form. A burst of changes makes one write, so
+writes reach the browser at least a delay apart, which keeps even steady editing to 20 in 10 seconds.
+-}
+urlWriteDelayMs : Float
+urlWriteDelayMs =
+    500
 
 
 updateForm : Msg -> SharedModel -> Project -> Model -> ( Model, Cmd Msg, SharedMsg.SharedMsg )
@@ -807,6 +840,10 @@ updateForm msg { viewContext } project model =
 
         SharedMsg sharedMsg ->
             ( model, Cmd.none, sharedMsg )
+
+        GotUrlWriteDue _ ->
+            -- Handled by `update`, which owns the page URL.
+            ( model, Cmd.none, SharedMsg.NoOp )
 
         NoOp ->
             ( model, Cmd.none, SharedMsg.NoOp )

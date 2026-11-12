@@ -374,4 +374,5 @@ type alias CreateServerPageModel =
     , randomServerName : String
     , requestedFlavorId : Maybe OSTypes.FlavorId
     , defaultFormFields : Dict String String
+    , urlWrite : Int -- Counts form changes, so only the last of a burst writes the page URL
     }

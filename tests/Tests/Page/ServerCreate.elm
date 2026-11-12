@@ -76,6 +76,7 @@ untouchedForm =
         , randomServerName = ""
         , requestedFlavorId = Nothing
         , defaultFormFields = Dict.empty
+        , urlWrite = 0
         }
 
 
