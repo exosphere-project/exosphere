@@ -102,15 +102,15 @@ formFieldsSuite =
                 , ( "volume size", { untouchedForm | volSizeTextInput = Just (ValidNumericTextInput 40) } )
                 , ( "an emptied volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "") } )
                 , ( "an invalid volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "4x") } )
-                , ( "network", { untouchedForm | networkUuid = Just "net-1" } )
-                , ( "no floating IP", { untouchedForm | floatingIpCreationOption = DoNotUseFloatingIp } )
-                , ( "a new floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp CreateNewFloatingIp Unknown } )
-                , ( "an existing floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp (UseExistingFloatingIp "ip-1") Unknown } )
+                , ( "network", { untouchedForm | networkUuid = Just "net-1", showAdvancedOptions = True } )
+                , ( "no floating IP", { untouchedForm | floatingIpCreationOption = DoNotUseFloatingIp, showAdvancedOptions = True } )
+                , ( "a new floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp CreateNewFloatingIp Unknown, showAdvancedOptions = True } )
+                , ( "an existing floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp (UseExistingFloatingIp "ip-1") Unknown, showAdvancedOptions = True } )
                 , ( "another key", { untouchedForm | keypairName = Just "other-key", keypairChosen = True } )
                 , ( "no key, where the form chose one", { untouchedForm | keypairName = Nothing, keypairChosen = True } )
                 , ( "no security group, where the form chose one", { untouchedForm | securityGroupUuid = Nothing } )
                 , ( "desktop environment", { untouchedForm | deployDesktopEnvironment = True } )
-                , ( "skip operating system updates", { untouchedForm | installOperatingSystemUpdates = False } )
+                , ( "skip operating system updates", { untouchedForm | installOperatingSystemUpdates = False, showAdvancedOptions = True } )
                 , ( "advanced options shown", { untouchedForm | showAdvancedOptions = True } )
                 ]
             )
@@ -198,6 +198,27 @@ formFieldsSuite =
             \_ ->
                 Expect.equal (Just (InvalidNumericTextInput ""))
                     (Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "volume" "") untouchedForm).volSizeTextInput
+        , describe "a link that changes a field under Advanced Options opens them"
+            (List.map
+                (\( key, value ) ->
+                    test (key ++ "=" ++ value) <|
+                        \_ ->
+                            Expect.equal True
+                                (Page.ServerCreate.applyFormFields (Just flavors) (Dict.fromList [ ( key, value ), ( "advanced", "false" ) ]) untouchedForm).showAdvancedOptions
+                )
+                [ ( "network", "net-1" )
+                , ( "floatingip", "none" )
+                , ( "osupdates", "false" )
+                ]
+            )
+        , test "a link that turns Guacamole off opens Advanced Options" <|
+            \_ ->
+                Expect.equal True
+                    (Page.ServerCreate.applyFormFields (Just flavors) Dict.empty { untouchedForm | deployGuacamole = Just False }).showAdvancedOptions
+        , test "a link that sets a field under Advanced Options to its default leaves them closed" <|
+            \_ ->
+                Expect.equal False
+                    (Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "osupdates" "true") untouchedForm).showAdvancedOptions
         , describe "a value the form cannot use leaves the field as it was"
             (List.map
                 (\( key, value ) ->

@@ -214,6 +214,9 @@ read leaves the field as it was, and a flavor waits in `requestedFlavorId` until
 load, then falls back to the default if the form does not offer it. A network, key, security group or
 floating IP is taken as given, even one the project lacks, for OpenStack to reject on create.
 
+A link that changes a field under Advanced Options opens them, so that nothing the link set applies
+out of sight. That includes turning Guacamole off, which the app's own links never do.
+
 TODO: Revalidate the form as the project's networks, keys, security groups and floating IPs arrive:
 flag a value from the URL that the project lacks and block Create, rather than leaving OpenStack to
 reject each instance.
@@ -221,17 +224,40 @@ reject each instance.
 -}
 applyFormFields : Maybe (List OSTypes.Flavor) -> Dict String String -> Model -> Model
 applyFormFields maybeFlavors fields model =
-    List.foldl
-        (\codec model_ ->
-            case Dict.get codec.key fields of
-                Just value ->
-                    codec.decode maybeFlavors value model_
+    let
+        applied =
+            List.foldl
+                (\codec model_ ->
+                    case Dict.get codec.key fields of
+                        Just value ->
+                            codec.decode maybeFlavors value model_
 
-                Nothing ->
-                    model_
-        )
-        model
-        formFieldCodecs
+                        Nothing ->
+                            model_
+                )
+                model
+                formFieldCodecs
+
+        changedAdvancedField =
+            formFields applied
+                |> Dict.keys
+                |> List.any (\key -> List.member key advancedOptionKeys)
+
+        guacamoleTurnedOff =
+            applied.deployGuacamole == Just False
+    in
+    if changedAdvancedField || guacamoleTurnedOff then
+        { applied | showAdvancedOptions = True }
+
+    else
+        applied
+
+
+{-| The URL keys of the fields shown under Advanced Options.
+-}
+advancedOptionKeys : List String
+advancedOptionKeys =
+    [ "osupdates", "network", "floatingip" ]
 
 
 type alias FormFieldCodec =
