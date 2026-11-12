@@ -232,19 +232,6 @@ applyFormFields maybeFlavors fields model =
         )
         model
         formFieldCodecs
-        |> revalidateWorkflowInput
-
-
-revalidateWorkflowInput : Model -> Model
-revalidateWorkflowInput model =
-    if model.includeWorkflow then
-        { model
-            | workflowInputIsValid =
-                Just (workflowInputIsValid ( model.workflowInputRepository, model.workflowInputReference, model.workflowInputPath ))
-        }
-
-    else
-        model
 
 
 type alias FormFieldCodec =
@@ -256,13 +243,15 @@ type alias FormFieldCodec =
 
 {-| Every form field the page URL carries.
 
-Cloud-init user data and writing OpenStack credentials to the instance are deliberately left out:
-a link that set them could run arbitrary code on the new instance, or send the user's credentials
-elsewhere.
+Cloud-init user data, the workflow and writing OpenStack credentials to the instance are deliberately
+left out: a link that set them could run arbitrary code on the new instance, or send the user's
+credentials elsewhere. The workflow repository runs on the instance by design, and both it and its
+reference are written unescaped into the boot script, while its picker is hidden unless experimental
+features are on.
 
 TODO: Carry them only with a design that makes the user review the values a link supplied, such as a
-notice on arrival asking them to check the boot script, and that credentials will be written to the
-instance, before they create it.
+notice on arrival asking them to check the boot script, the workflow, and that credentials will be
+written to the instance, before they create it.
 
 -}
 formFieldCodecs : List FormFieldCodec
@@ -393,24 +382,6 @@ formFieldCodecs =
     , boolFormField "desktop" .deployDesktopEnvironment (\value model -> { model | deployDesktopEnvironment = value })
     , boolFormField "osupdates" .installOperatingSystemUpdates (\value model -> { model | installOperatingSystemUpdates = value })
     , boolFormField "advanced" .showAdvancedOptions (\value model -> { model | showAdvancedOptions = value })
-    , { key = "workflow"
-      , encode =
-            \model ->
-                if model.includeWorkflow then
-                    Just model.workflowInputRepository
-
-                else
-                    Nothing
-      , decode = \_ value model -> { model | includeWorkflow = True, workflowInputRepository = value }
-      }
-    , { key = "workflowref"
-      , encode = \model -> nonEmpty model.workflowInputReference
-      , decode = \_ value model -> { model | workflowInputReference = value }
-      }
-    , { key = "workflowpath"
-      , encode = \model -> nonEmpty model.workflowInputPath
-      , decode = \_ value model -> { model | workflowInputPath = value }
-      }
     ]
 
 

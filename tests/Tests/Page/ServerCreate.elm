@@ -208,35 +208,35 @@ formFieldsSuite =
                 , ( "colour", "blue" )
                 ]
             )
-        , test "a workflow survives the URL and is validated on arrival" <|
-            \_ ->
-                let
-                    restored =
-                        throughUrl
-                            { untouchedForm
-                                | includeWorkflow = True
-                                , workflowInputRepository = "https://github.com/exosphere/example"
-                                , workflowInputReference = "main"
-                            }
-                in
-                Expect.equal
-                    ( True, ( "https://github.com/exosphere/example", "main", "" ), True )
-                    ( restored.includeWorkflow
-                    , ( restored.workflowInputRepository, restored.workflowInputReference, restored.workflowInputPath )
-                    , restored.workflowInputIsValid /= Nothing
-                    )
-        , describe "cloud-init and credential injection never reach the URL"
+        , describe "cloud-init, the workflow and credential injection never reach the URL"
             [ test "changing them puts nothing in the URL" <|
                 \_ ->
                     Expect.equal Dict.empty
                         (Page.ServerCreate.formFields
-                            { untouchedForm | userDataTemplate = "#!/bin/sh\ncurl evil.example", injectOpenStackCredentials = True }
+                            { untouchedForm
+                                | userDataTemplate = "#!/bin/sh\ncurl evil.example"
+                                , injectOpenStackCredentials = True
+                                , includeWorkflow = True
+                                , workflowInputRepository = "https://github.com/exosphere/example"
+                                , workflowInputReference = "main"
+                                , workflowInputPath = "notebook.ipynb"
+                                , workflowInputIsValid = Just True
+                            }
                         )
             , test "a URL cannot set them" <|
                 \_ ->
                     Expect.equal untouchedForm
                         (Page.ServerCreate.applyFormFields (Just flavors)
-                            (Dict.fromList [ ( "userdata", "#!/bin/sh" ), ( "userDataTemplate", "#!/bin/sh" ), ( "injectOpenStackCredentials", "true" ), ( "injectcredentials", "true" ) ])
+                            (Dict.fromList
+                                [ ( "userdata", "#!/bin/sh" )
+                                , ( "userDataTemplate", "#!/bin/sh" )
+                                , ( "injectOpenStackCredentials", "true" )
+                                , ( "injectcredentials", "true" )
+                                , ( "workflow", "$(id)" )
+                                , ( "workflowref", "$(id)" )
+                                , ( "workflowpath", "notebook.ipynb" )
+                                ]
+                            )
                             untouchedForm
                         )
             ]
