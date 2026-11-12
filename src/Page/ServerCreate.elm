@@ -116,11 +116,20 @@ init context project params =
 
                 _ ->
                     model
+
+        withLoadedKeypairs model =
+            case project.keypairs.data of
+                RDPP.DoHave _ _ ->
+                    withProjectKeypairs project model
+
+                _ ->
+                    model
     in
     initialForm context project params
         |> withFormDefaults
         |> applyFormFields (RDPP.toMaybe project.flavors) params.formFields
         |> withLoadedSecurityGroups
+        |> withLoadedKeypairs
 
 
 initialForm : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
@@ -517,21 +526,35 @@ resolveRequestedFlavor flavors flavorId model =
     }
 
 
-{-| Record the key the page chooses by default, as the project's keys arrive, and choose it unless the
-page URL or the user already chose a key. A key chosen elsewhere, even None, stays, and stays in the URL
-because it now differs from the default.
+{-| Record the key the page chooses by default, as the user's keys arrive, and choose it unless the page
+URL or the user already chose a key. A key chosen elsewhere, even None, stays, and stays in the URL
+because it now differs from the default. A chosen key the user lacks, such as one in a link from
+someone else, falls back to the default rather than failing Create.
 -}
-withDefaultKeypair : Maybe OSTypes.KeypairName -> Model -> Model
-withDefaultKeypair defaultKeypairName model =
+withDefaultKeypair : Maybe OSTypes.KeypairName -> List OSTypes.KeypairName -> Model -> Model
+withDefaultKeypair defaultKeypairName keypairNames model =
     let
         withDefault =
             { model | defaultFormFields = Dict.update "keypair" (\_ -> defaultKeypairName) model.defaultFormFields }
+
+        chosenKeypairMissing =
+            case model.keypairName of
+                Just keypairName ->
+                    not (List.member keypairName keypairNames)
+
+                Nothing ->
+                    False
     in
-    if model.keypairChosen then
+    if model.keypairChosen && not chosenKeypairMissing then
         withDefault
 
     else
-        { withDefault | keypairName = defaultKeypairName }
+        { withDefault | keypairName = defaultKeypairName, keypairChosen = False }
+
+
+withProjectKeypairs : Project -> Model -> Model
+withProjectKeypairs project =
+    withDefaultKeypair (initialKeypairName project) (project.keypairs |> RDPP.withDefault [] |> List.map .name)
 
 
 initialKeypairName : Project -> Maybe OSTypes.KeypairName
@@ -744,7 +767,7 @@ updateForm msg { viewContext } project model =
         GotKeypairs ->
             -- SharedModel just updated with new keys, so the page can choose the default key it could not choose
             -- if it opened before they loaded.
-            ( withDefaultKeypair (initialKeypairName project) model, Cmd.none, SharedMsg.NoOp )
+            ( withProjectKeypairs project model, Cmd.none, SharedMsg.NoOp )
 
         GotSecurityGroupUuid maybeSecurityGroupUuid ->
             ( { model | securityGroupUuid = maybeSecurityGroupUuid }, Cmd.none, SharedMsg.NoOp )
@@ -1079,6 +1102,7 @@ view context project currentTime model =
                 invalidInputs =
                     invalidVolSizeTextInput
                         || invalidWorkflowTextInput
+                        || keypairAwaitingKeys
                         || selectedFlavorExceedsLimits
                         || countExceedsLimits
                         || not hasAvailableResources
@@ -1188,6 +1212,14 @@ view context project currentTime model =
                         invalidMessage context.palette <|
                             FlavorLimits.invalidSelectionMessage context.localization
 
+                    else if keypairAwaitingKeys then
+                        Text.body <|
+                            String.join " "
+                                [ "Loading your"
+                                , Helpers.String.pluralize context.localization.pkiPublicKeyForSsh
+                                , "to check the one this link chose"
+                                ]
+
                     else
                         case maybeInvalidFormFields of
                             Nothing ->
@@ -1229,6 +1261,16 @@ view context project currentTime model =
                 hasAnyKeypairs : Bool
                 hasAnyKeypairs =
                     project.keypairs |> RDPP.withDefault [] |> List.isEmpty |> not
+
+                -- Only a link can choose a key before the user's keys load. Create waits for them, so the
+                -- key is shown, and one the user lacks falls back to the default, before it can be used.
+                keypairAwaitingKeys : Bool
+                keypairAwaitingKeys =
+                    model.keypairName /= Nothing && RDPP.toMaybe project.keypairs == Nothing
+
+                keypairPickerUpFront : Bool
+                keypairPickerUpFront =
+                    hasAnyKeypairs || keypairAwaitingKeys
 
                 maybeOperatingSystem =
                     maybeImage |> Maybe.andThen detectImageOperatingSystem
@@ -1333,7 +1375,7 @@ view context project currentTime model =
             , countPicker context project model computeQuota volumeQuota flavor
             , desktopEnvironmentPicker context project model
             , customWorkflowInput context project model
-            , if hasAnyKeypairs then
+            , if keypairPickerUpFront then
                 keypairPicker context project model
 
               else
@@ -1370,7 +1412,7 @@ view context project currentTime model =
                             , networkPicker context project model
                             , floatingIpPicker context project model
                             , openStackCredentialInjectionInput context project model
-                            , if hasAnyKeypairs then
+                            , if keypairPickerUpFront then
                                 -- Show this further up, outside of the advanced options
                                 Element.none
 

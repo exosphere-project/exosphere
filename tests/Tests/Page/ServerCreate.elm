@@ -143,7 +143,7 @@ formFieldsSuite =
                     Page.ServerCreate.withFormDefaults { untouchedForm | keypairName = Nothing }
 
                 keysArrive =
-                    Page.ServerCreate.withDefaultKeypair (Just "my-key")
+                    Page.ServerCreate.withDefaultKeypair (Just "my-key") [ "my-key", "other-key" ]
              in
              [ test "chooses the default key when they arrive, keeping it out of the URL" <|
                 \_ ->
@@ -154,6 +154,14 @@ formFieldsSuite =
                     Expect.equal ( Nothing, Dict.singleton "keypair" "" )
                         (openedBeforeKeys
                             |> Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "keypair" "")
+                            |> keysArrive
+                            |> (\model -> ( model.keypairName, Page.ServerCreate.formFields model ))
+                        )
+             , test "replaces a link's key the user lacks with the default, out of the URL" <|
+                \_ ->
+                    Expect.equal ( Just "my-key", Dict.empty )
+                        (openedBeforeKeys
+                            |> Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "keypair" "their-key")
                             |> keysArrive
                             |> (\model -> ( model.keypairName, Page.ServerCreate.formFields model ))
                         )
