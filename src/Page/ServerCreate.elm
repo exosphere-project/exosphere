@@ -320,14 +320,13 @@ formFieldCodecs =
                 { model
                     | volSizeTextInput =
                         Just
-                            (case ( String.toInt value, value ) of
-                                ( Just size, _ ) ->
+                            (case String.toInt value of
+                                Just size ->
                                     ValidNumericTextInput size
 
-                                ( Nothing, "" ) ->
-                                    BlankNumericTextInput
-
-                                ( Nothing, _ ) ->
+                                Nothing ->
+                                    -- The disk size box is required, so it reads an empty value as invalid,
+                                    -- blocking Create, rather than as blank, which creates no volume.
                                     InvalidNumericTextInput value
                             )
                 }

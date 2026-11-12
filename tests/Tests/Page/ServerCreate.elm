@@ -100,7 +100,7 @@ formFieldsSuite =
                 , ( "count", { untouchedForm | count = 3 } )
                 , ( "flavor", { untouchedForm | selectedFlavor = WithSelectedFlavor bigFlavor } )
                 , ( "volume size", { untouchedForm | volSizeTextInput = Just (ValidNumericTextInput 40) } )
-                , ( "a blank volume size", { untouchedForm | volSizeTextInput = Just BlankNumericTextInput } )
+                , ( "an emptied volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "") } )
                 , ( "an invalid volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "4x") } )
                 , ( "network", { untouchedForm | networkUuid = Just "net-1" } )
                 , ( "no floating IP", { untouchedForm | floatingIpCreationOption = DoNotUseFloatingIp } )
@@ -194,6 +194,10 @@ formFieldsSuite =
                     in
                     Expect.equal ( Nothing, DefaultFlavorSelection ) ( unknown.requestedFlavorId, unknown.selectedFlavor )
             ]
+        , test "a volume with no size reads as the emptied box that blocks Create, not as no volume" <|
+            \_ ->
+                Expect.equal (Just (InvalidNumericTextInput ""))
+                    (Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "volume" "") untouchedForm).volSizeTextInput
         , describe "a value the form cannot use leaves the field as it was"
             (List.map
                 (\( key, value ) ->
