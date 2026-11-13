@@ -71,6 +71,16 @@ serverCreateWithForm =
         }
 
 
+keypairCreateReturningToForm : Route.ProjectRouteConstructor
+keypairCreateReturningToForm =
+    case serverCreateWithForm of
+        Route.ServerCreate params ->
+            Route.KeypairCreate (Just params)
+
+        _ ->
+            Route.KeypairCreate Nothing
+
+
 volumeAttachment : OSTypes.VolumeAttachment
 volumeAttachment =
     { volumeUuid = "vol-1"
@@ -107,7 +117,8 @@ losslessProjectConstructors =
     , ( "InstanceSourcePicker", Route.InstanceSourcePicker )
     , ( "FloatingIpCreate for a server", Route.FloatingIpCreate (Just "srv-1") )
     , ( "FloatingIpCreate without a server", Route.FloatingIpCreate Nothing )
-    , ( "KeypairCreate", Route.KeypairCreate )
+    , ( "KeypairCreate", Route.KeypairCreate Nothing )
+    , ( "KeypairCreate returning to a create form", keypairCreateReturningToForm )
     , ( "KeypairList", Route.KeypairList )
     , ( "ObjectStorageList", Route.ObjectStorageList )
     , ( "ObjectStorageContainerCreate", Route.ObjectStorageContainerCreate )
@@ -307,7 +318,11 @@ toUrlSuite =
             , ( Nothing, projectRoute Route.ImageList, "/projects/proj-1/images" )
             , ( Nothing, projectRoute Route.InstanceSourcePicker, "/projects/proj-1/instancesource" )
             , ( Nothing, projectRoute (Route.FloatingIpCreate (Just "srv-1")), "/projects/proj-1/createfloatingip?serveruuid=srv-1" )
-            , ( Nothing, projectRoute Route.KeypairCreate, "/projects/proj-1/uploadkeypair" )
+            , ( Nothing, projectRoute (Route.KeypairCreate Nothing), "/projects/proj-1/uploadkeypair" )
+            , ( Nothing
+              , projectRoute keypairCreateReturningToForm
+              , "/projects/proj-1/uploadkeypair?count=2&deployguac=justtrue&flavor=f-big&imagename=Ubuntu&imageuuid=img-1&keypair&name=web+1%2B&restrictflavorids=false&returnto=createserver"
+              )
             , ( Nothing, projectRoute Route.KeypairList, "/projects/proj-1/keypairs" )
             , ( Nothing, projectRoute Route.ObjectStorageList, "/projects/proj-1/objectstorage" )
             , ( Nothing, projectRoute Route.ObjectStorageContainerCreate, "/projects/proj-1/createcontainer" )
@@ -497,6 +512,27 @@ parseSuite =
                             )
                         )
               }
+            , { description = "SSH key upload returning to a create form"
+              , path = "/projects/proj-1/uploadkeypair?returnto=createserver&imageuuid=img-1&imagename=Ubuntu&count=2"
+              , expected =
+                    Just
+                        (projectRoute
+                            (Route.KeypairCreate
+                                (Just
+                                    { imageUuid = "img-1"
+                                    , imageName = "Ubuntu"
+                                    , restrictFlavorIds = Nothing
+                                    , deployGuacamole = Nothing
+                                    , formFields = Dict.fromList [ ( "count", "2" ) ]
+                                    }
+                                )
+                            )
+                        )
+              }
+            , { description = "SSH key upload returning anywhere but a create form returns nowhere"
+              , path = "/projects/proj-1/uploadkeypair?returnto=https%3A%2F%2Fevil.example&imageuuid=img-1"
+              , expected = Just (projectRoute (Route.KeypairCreate Nothing))
+              }
             , { description = "trailing slash"
               , path = "/projects/proj-1/servers/"
               , expected = Just (projectRoute (Route.ServerList Route.emptyListQuery))
@@ -659,6 +695,7 @@ analyticsUrlSuite =
             , ( Nothing, Route.LoadingUnscopedProjects "token-1", "/loadingprojs" )
             , ( Nothing, Route.MessageLog True, "/msglog" )
             , ( Nothing, projectRoute serverCreateWithForm, "/projects/:project/createserver" )
+            , ( Nothing, projectRoute keypairCreateReturningToForm, "/projects/:project/uploadkeypair" )
             , ( Just "exosphere", projectRoute (Route.ServerList filteredListQuery), "/exosphere/projects/:project/servers" )
             ]
 

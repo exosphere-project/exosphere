@@ -8,6 +8,7 @@ import Helpers.SshKeyTypeGuesser exposing (KeyTypeGuess(..))
 import Helpers.String
 import Html.Attributes
 import OpenStack.KeypairNameValidator exposing (keypairNameValidator)
+import Route
 import String exposing (trim)
 import Style.Helpers as SH
 import Style.Widgets.Button as Button
@@ -22,9 +23,12 @@ import View.Helpers as VH
 import View.Types
 
 
+{-| `returnTo` is the create instance form to go back to, with the new key chosen, once it is uploaded.
+-}
 type alias Model =
     { name : String
     , publicKey : String
+    , returnTo : Maybe Route.ServerCreateParams
     }
 
 
@@ -34,9 +38,9 @@ type Msg
     | GotSubmit
 
 
-init : Model
-init =
-    Model "" ""
+init : Maybe Route.ServerCreateParams -> Model
+init returnTo =
+    Model "" "" returnTo
 
 
 update : Msg -> Project -> Model -> ( Model, Cmd Msg, SharedMsg.SharedMsg )
@@ -122,6 +126,19 @@ view context project currentTime model =
                     |> Helpers.String.toTitleCase
                 ]
             )
+        , case model.returnTo of
+            Just _ ->
+                Text.p []
+                    [ Text.body <|
+                        "Once it's uploaded, you'll return to the "
+                            ++ context.localization.virtualComputer
+                            ++ " you were creating, with this "
+                            ++ context.localization.pkiPublicKeyForSsh
+                            ++ " chosen."
+                    ]
+
+            Nothing ->
+                Element.none
         , Element.column [ Element.spacing spacer.px16, Element.width Element.fill ]
             ([ Input.text
                 (VH.inputItemAttributes context.palette)

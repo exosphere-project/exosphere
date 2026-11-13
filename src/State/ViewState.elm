@@ -340,8 +340,8 @@ routeToViewStateModelCmd sharedModel route =
                             , Cmd.none
                             )
 
-                        Route.KeypairCreate ->
-                            ( projectViewProto <| KeypairCreate Page.KeypairCreate.init
+                        Route.KeypairCreate maybeReturnTo ->
+                            ( projectViewProto <| KeypairCreate (Page.KeypairCreate.init maybeReturnTo)
                             , sharedModel
                             , Cmd.none
                             )

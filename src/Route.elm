@@ -44,7 +44,7 @@ type ProjectRouteConstructor
     | ImageList
     | InstanceSourcePicker
     | FloatingIpCreate (Maybe OSTypes.ServerUuid)
-    | KeypairCreate
+    | KeypairCreate (Maybe ServerCreateParams)
     | KeypairList
     | ObjectStorageList
     | ObjectStorageContainerCreate
@@ -84,6 +84,15 @@ type alias ServerCreateParams =
 serverCreateKeys : List String
 serverCreateKeys =
     [ "imageuuid", "imagename", "restrictflavorids", "deployguac" ]
+
+
+{-| The query key under which the SSH key upload page names the page to return to once a key is
+uploaded. Its only value is `createserver`, followed by that page's own query parameters, so a link
+can only return the user to creating an instance in the same project, never to another site.
+-}
+returnToKey : String
+returnToKey =
+    "returnto"
 
 
 {-| Generates a url to the given route (including the project's path prefix if the app lives in a subdirectory).
@@ -178,8 +187,15 @@ toUrl maybePathPrefix route =
                             , [ ( "serveruuid", maybeToList maybeServerUuid ) ]
                             )
 
-                        KeypairCreate ->
-                            ( [ "uploadkeypair" ], [] )
+                        KeypairCreate maybeReturnTo ->
+                            ( [ "uploadkeypair" ]
+                            , case maybeReturnTo of
+                                Just params ->
+                                    ( returnToKey, [ "createserver" ] ) :: serverCreateQuery params
+
+                                Nothing ->
+                                    []
+                            )
 
                         KeypairList ->
                             ( [ "keypairs" ], [] )
@@ -202,35 +218,7 @@ toUrl maybePathPrefix route =
                             ( [ "securitygroups" ], [] )
 
                         ServerCreate params ->
-                            ( [ "createserver" ]
-                            , [ ( "imageuuid", [ params.imageUuid ] )
-                              , ( "imagename", [ params.imageName ] )
-                              , ( "restrictflavorids"
-                                , [ case params.restrictFlavorIds of
-                                        Nothing ->
-                                            "false"
-
-                                        Just flavorIds ->
-                                            String.join "@" ("true" :: flavorIds)
-                                  ]
-                                )
-                              , ( "deployguac"
-                                , [ case params.deployGuacamole of
-                                        Just True ->
-                                            "justtrue"
-
-                                        Just False ->
-                                            "justfalse"
-
-                                        Nothing ->
-                                            "nothing"
-                                  ]
-                                )
-                              ]
-                                ++ (Dict.toList (withoutServerCreateKeys params.formFields)
-                                        |> List.map (Tuple.mapSecond List.singleton)
-                                   )
-                            )
+                            ( [ "createserver" ], serverCreateQuery params )
 
                         ServerCreateImage serverUuid maybeImageName ->
                             ( [ "servers", serverUuid, "image" ]
@@ -299,6 +287,37 @@ toUrl maybePathPrefix route =
 
         Settings ->
             buildUrlFunc [ "settings" ] []
+
+
+serverCreateQuery : ServerCreateParams -> List ( String, List String )
+serverCreateQuery params =
+    [ ( "imageuuid", [ params.imageUuid ] )
+    , ( "imagename", [ params.imageName ] )
+    , ( "restrictflavorids"
+      , [ case params.restrictFlavorIds of
+            Nothing ->
+                "false"
+
+            Just flavorIds ->
+                String.join "@" ("true" :: flavorIds)
+        ]
+      )
+    , ( "deployguac"
+      , [ case params.deployGuacamole of
+            Just True ->
+                "justtrue"
+
+            Just False ->
+                "justfalse"
+
+            Nothing ->
+                "nothing"
+        ]
+      )
+    ]
+        ++ (Dict.toList (withoutServerCreateKeys params.formFields)
+                |> List.map (Tuple.mapSecond List.singleton)
+           )
 
 
 {-| The URL to report to analytics: the route's path with every project, resource and container
@@ -386,8 +405,8 @@ projectRouteWithoutIdentifiers projectRouteConstructor =
         FloatingIpCreate _ ->
             FloatingIpCreate Nothing
 
-        KeypairCreate ->
-            KeypairCreate
+        KeypairCreate _ ->
+            KeypairCreate Nothing
 
         KeypairList ->
             KeypairList
@@ -764,7 +783,19 @@ parseProjectRoute appUrl projectPath =
             Just KeypairList
 
         [ "uploadkeypair" ] ->
-            Just KeypairCreate
+            Just
+                (KeypairCreate
+                    (if query returnToKey == Just "createserver" then
+                        let
+                            params =
+                                parseServerCreateParams appUrl
+                        in
+                        Just { params | formFields = Dict.remove returnToKey params.formFields }
+
+                     else
+                        Nothing
+                    )
+                )
 
         [ "objectstorage", containerName ] ->
             Just (ObjectStorageContainerDetail containerName (normalizePrefix (query "prefix")))
@@ -776,18 +807,7 @@ parseProjectRoute appUrl projectPath =
             Just ObjectStorageContainerCreate
 
         [ "createserver" ] ->
-            Just
-                (ServerCreate
-                    { imageUuid = queryOrEmpty "imageuuid"
-                    , imageName = queryOrEmpty "imagename"
-                    , restrictFlavorIds = query "restrictflavorids" |> Maybe.andThen parseRestrictFlavorIds
-                    , deployGuacamole = query "deployguac" |> Maybe.andThen parseDeployGuac
-                    , formFields =
-                        appUrl.queryParameters
-                            |> Dict.map (\_ values -> List.head values |> Maybe.withDefault "")
-                            |> withoutServerCreateKeys
-                    }
-                )
+            Just (ServerCreate (parseServerCreateParams appUrl))
 
         [ "createvolume" ] ->
             Just VolumeCreate
@@ -810,6 +830,23 @@ parseProjectRoute appUrl projectPath =
 
         _ ->
             Nothing
+
+
+parseServerCreateParams : AppUrl -> ServerCreateParams
+parseServerCreateParams appUrl =
+    let
+        query key =
+            queryValue key appUrl
+    in
+    { imageUuid = Maybe.withDefault "" (query "imageuuid")
+    , imageName = Maybe.withDefault "" (query "imagename")
+    , restrictFlavorIds = query "restrictflavorids" |> Maybe.andThen parseRestrictFlavorIds
+    , deployGuacamole = query "deployguac" |> Maybe.andThen parseDeployGuac
+    , formFields =
+        appUrl.queryParameters
+            |> Dict.map (\_ values -> List.head values |> Maybe.withDefault "")
+            |> withoutServerCreateKeys
+    }
 
 
 withoutServerCreateKeys : Dict.Dict String String -> Dict.Dict String String

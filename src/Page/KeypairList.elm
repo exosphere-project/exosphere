@@ -109,7 +109,7 @@ view context project model =
                         { url =
                             Route.toUrl context.urlPathPrefix <|
                                 Route.ProjectRoute (GetterSetters.projectIdentifier project) <|
-                                    Route.KeypairCreate
+                                    Route.KeypairCreate Nothing
                         , label =
                             Widget.iconButton
                                 (SH.materialStyle context.palette).button

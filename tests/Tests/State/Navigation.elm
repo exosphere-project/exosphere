@@ -1,8 +1,9 @@
-module Tests.State.Navigation exposing (navigationSuite)
+module Tests.State.Navigation exposing (keypairUploadReturnSuite, navigationSuite)
 
 import Dict
 import Expect
 import Page.FloatingIpAssign
+import Page.KeypairCreate
 import Page.LoginOpenstack
 import Page.MessageLog
 import Page.SelectProjectRegions
@@ -238,6 +239,45 @@ newPageSuite =
             )
             testCases
         )
+
+
+keypairUploadReturnSuite : Test
+keypairUploadReturnSuite =
+    let
+        createForm =
+            { imageUuid = "img-1"
+            , imageName = "Ubuntu"
+            , restrictFlavorIds = Nothing
+            , deployGuacamole = Just True
+            , formFields = Dict.fromList [ ( "count", "2" ), ( "keypair", "old-key" ) ]
+            }
+
+        uploading returnTo =
+            ProjectView projectIdentifier (KeypairCreate (Page.KeypairCreate.init returnTo))
+    in
+    describe "after an SSH key is uploaded"
+        [ test "the upload page opened from the create form returns there, with the new key chosen" <|
+            \_ ->
+                Expect.equal
+                    (Just (projectRoute (Route.ServerCreate { createForm | formFields = Dict.fromList [ ( "count", "2" ), ( "keypair", "new-key" ) ] })))
+                    (State.Navigation.keypairUploadReturn (uploading (Just createForm)) projectIdentifier "new-key")
+        , test "the upload page opened from elsewhere returns nowhere" <|
+            \_ ->
+                Expect.equal Nothing
+                    (State.Navigation.keypairUploadReturn (uploading Nothing) projectIdentifier "new-key")
+        , test "a user who has left the upload page is not pulled back" <|
+            \_ ->
+                Expect.equal Nothing
+                    (State.Navigation.keypairUploadReturn volumeAttach projectIdentifier "new-key")
+        , test "a user on another project's upload page is not sent to this project's form" <|
+            \_ ->
+                Expect.equal Nothing
+                    (State.Navigation.keypairUploadReturn
+                        (ProjectView { projectIdentifier | projectUuid = "proj-2" } (KeypairCreate (Page.KeypairCreate.init (Just createForm))))
+                        projectIdentifier
+                        "new-key"
+                    )
+        ]
 
 
 credentialFileChainSuite : Test

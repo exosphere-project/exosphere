@@ -581,7 +581,7 @@ createProjectResourcesButton context project =
                     (context.localization.pkiPublicKeyForSsh
                         |> Helpers.String.toTitleCase
                     )
-                    (Route.ProjectRoute projectId <| Route.KeypairCreate)
+                    (Route.ProjectRoute projectId <| Route.KeypairCreate Nothing)
                     closeDropdown
                 , renderButton
                     (Style.Widgets.Icon.ipAddress

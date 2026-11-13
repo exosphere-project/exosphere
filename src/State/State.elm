@@ -87,6 +87,7 @@ import Set
 import State.Auth
 import State.Error
 import State.LoginChain
+import State.Navigation
 import State.ViewState as ViewStateHelpers
 import Style.Widgets.NumericTextInput.NumericTextInput
 import Style.Widgets.Toast as Toast
@@ -2447,7 +2448,13 @@ processProjectSpecificMsg outerModel project msg =
                             GetterSetters.modelUpdateProject sharedModel newProject
                     in
                     ( { outerModel | sharedModel = newSharedModel }
-                    , Route.pushUrl sharedModel.viewContext (Route.ProjectRoute (GetterSetters.projectIdentifier project) Route.KeypairList)
+                    , case State.Navigation.keypairUploadReturn outerModel.viewState (GetterSetters.projectIdentifier project) keypair.name of
+                        Just returnRoute ->
+                            -- Replace the finished upload page, so Back leaves the form rather than revisiting it.
+                            Route.replaceUrl sharedModel.viewContext returnRoute
+
+                        Nothing ->
+                            Route.pushUrl sharedModel.viewContext (Route.ProjectRoute (GetterSetters.projectIdentifier project) Route.KeypairList)
                     )
 
                 Err e ->

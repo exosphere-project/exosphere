@@ -270,6 +270,17 @@ formFieldsSuite =
                 , ( "colour", "blue" )
                 ]
             )
+        , test "a key uploaded on the way from the form is chosen on return, with the rest of the form intact" <|
+            \_ ->
+                let
+                    filledIn =
+                        { untouchedForm | serverName = "web", count = 3 }
+
+                    returned =
+                        Page.ServerCreate.routeParamsWithKeypair "new-key" (Page.ServerCreate.routeParams filledIn)
+                in
+                Expect.equal { filledIn | keypairName = Just "new-key", keypairChosen = True }
+                    (Page.ServerCreate.applyFormFields (Just flavors) returned.formFields untouchedForm)
         , describe "cloud-init, the workflow and credential injection never reach the URL"
             [ test "changing them puts nothing in the URL" <|
                 \_ ->
