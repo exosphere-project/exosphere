@@ -105,21 +105,64 @@ securityGroupRuleToTemplate { ethertype, direction, protocol, portRangeMin, port
 -}
 matchRule : SecurityGroupRule -> SecurityGroupRule -> Bool
 matchRule ruleA ruleB =
-    (ruleA.ethertype == ruleB.ethertype)
-        && (ruleA.direction == ruleB.direction)
-        && (ruleA.protocol == ruleB.protocol)
-        && (ruleA.portRangeMin == ruleB.portRangeMin)
-        && (ruleA.portRangeMax == ruleB.portRangeMax)
-        && (case ( getRemote ruleA, getRemote ruleB ) of
-                ( Just remoteA, Just remoteB ) ->
-                    remoteMatch remoteA remoteB
+    effectKey ruleA == effectKey ruleB
 
-                ( Nothing, Nothing ) ->
-                    True
 
-                _ ->
-                    False
-           )
+{-| A rule's impact in one canonical form. Like Neutron's own duplicate check, it reads a protocol number as the protocol's name, and the unrestricted prefix of the rule's ethertype (`0.0.0.0/0` or `::/0`) as no remote.
+-}
+effectKey :
+    SecurityGroupRule
+    ->
+        { ethertype : SecurityGroupRuleEthertype
+        , direction : SecurityGroupRuleDirection
+        , protocol : Maybe SecurityGroupRuleProtocol
+        , portRangeMin : Maybe Int
+        , portRangeMax : Maybe Int
+        , remote : Maybe Remote
+        }
+effectKey rule =
+    { ethertype = rule.ethertype
+    , direction = rule.direction
+    , protocol = Maybe.map (canonicalProtocol rule.ethertype) rule.protocol
+    , portRangeMin = rule.portRangeMin
+    , portRangeMax = rule.portRangeMax
+    , remote =
+        case ( rule.ethertype, getRemote rule ) of
+            ( Ipv4, Just (RemoteIpPrefix "0.0.0.0/0") ) ->
+                Nothing
+
+            ( Ipv6, Just (RemoteIpPrefix "::/0") ) ->
+                Nothing
+
+            ( _, remote ) ->
+                remote
+    }
+
+
+canonicalProtocol : SecurityGroupRuleEthertype -> SecurityGroupRuleProtocol -> SecurityGroupRuleProtocol
+canonicalProtocol ethertype protocol =
+    case ( ethertype, protocol ) of
+        ( _, UnsupportedProtocol "6" ) ->
+            ProtocolTcp
+
+        ( _, UnsupportedProtocol "17" ) ->
+            ProtocolUdp
+
+        ( Ipv4, UnsupportedProtocol "1" ) ->
+            ProtocolIcmp
+
+        -- On IPv6 rules Neutron reads ICMP, by name or number, as ICMPv6.
+        ( Ipv6, UnsupportedProtocol "1" ) ->
+            ProtocolIcmpv6
+
+        ( Ipv6, ProtocolIcmp ) ->
+            ProtocolIcmpv6
+
+        ( _, UnsupportedProtocol "58" ) ->
+            ProtocolIcmpv6
+
+        _ ->
+            protocol
 
 
 {-| Compare security group rules based on rule impact & description.

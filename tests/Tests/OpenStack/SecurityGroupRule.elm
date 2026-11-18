@@ -1,7 +1,7 @@
 module Tests.OpenStack.SecurityGroupRule exposing (securityGroupRuleSuite)
 
 import Expect
-import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, compareSecurityGroupRuleLists, compareSecurityGroupRuleListsIgnoringDescription, defaultRules, isRuleShadowed, matchRuleAndDescription, remoteSubsumedBy, securityGroupRuleTemplateToRule)
+import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, compareSecurityGroupRuleLists, compareSecurityGroupRuleListsIgnoringDescription, defaultRules, isRuleShadowed, matchRule, matchRuleAndDescription, remoteSubsumedBy, securityGroupRuleTemplateToRule, stringToSecurityGroupRuleProtocol)
 import Test exposing (Test, describe, test)
 
 
@@ -45,6 +45,118 @@ securityGroupRuleSuite =
                     test description <|
                         \_ ->
                             Expect.equal (matchRuleAndDescription ruleA ruleB) expected
+                )
+                testCases
+            )
+        , let
+            prototype =
+                { uuid = ""
+                , ethertype = Ipv4
+                , direction = Egress
+                , protocol = Nothing
+                , portRangeMin = Nothing
+                , portRangeMax = Nothing
+                , remoteIpPrefix = Nothing
+                , remoteGroupUuid = Nothing
+                , description = Nothing
+                }
+
+            ipv6 =
+                { prototype | ethertype = Ipv6 }
+
+            -- As decoded from Neutron's `protocol` field.
+            protocol name =
+                Just (stringToSecurityGroupRuleProtocol name)
+
+            testCases =
+                [ { description = "An IPv4 rule for 0.0.0.0/0 matches the same rule with no remote"
+                  , ruleA = { prototype | remoteIpPrefix = Just "0.0.0.0/0" }
+                  , ruleB = prototype
+                  , expected = True
+                  }
+                , { description = "An IPv6 rule for ::/0 matches the same rule with no remote"
+                  , ruleA = { ipv6 | remoteIpPrefix = Just "::/0" }
+                  , ruleB = ipv6
+                  , expected = True
+                  }
+                , { description = "Protocol 6 matches tcp"
+                  , ruleA = { prototype | protocol = protocol "6" }
+                  , ruleB = { prototype | protocol = protocol "tcp" }
+                  , expected = True
+                  }
+                , { description = "Protocol 17 matches udp"
+                  , ruleA = { prototype | protocol = protocol "17" }
+                  , ruleB = { prototype | protocol = protocol "udp" }
+                  , expected = True
+                  }
+                , { description = "Protocol 1 matches icmp"
+                  , ruleA = { prototype | protocol = protocol "1" }
+                  , ruleB = { prototype | protocol = protocol "icmp" }
+                  , expected = True
+                  }
+                , { description = "Protocol 58 matches ipv6-icmp"
+                  , ruleA = { ipv6 | protocol = protocol "58" }
+                  , ruleB = { ipv6 | protocol = protocol "ipv6-icmp" }
+                  , expected = True
+                  }
+                , { description = "Protocol 58 matches icmpv6"
+                  , ruleA = { ipv6 | protocol = protocol "58" }
+                  , ruleB = { ipv6 | protocol = protocol "icmpv6" }
+                  , expected = True
+                  }
+                , { description = "On IPv6 rules, icmp matches ipv6-icmp"
+                  , ruleA = { ipv6 | protocol = protocol "icmp" }
+                  , ruleB = { ipv6 | protocol = protocol "ipv6-icmp" }
+                  , expected = True
+                  }
+                , { description = "On IPv6 rules, protocol 1 matches ipv6-icmp"
+                  , ruleA = { ipv6 | protocol = protocol "1" }
+                  , ruleB = { ipv6 | protocol = protocol "ipv6-icmp" }
+                  , expected = True
+                  }
+                , { description = "0.0.0.0/0 does not match 10.0.0.0/8"
+                  , ruleA = { prototype | remoteIpPrefix = Just "0.0.0.0/0" }
+                  , ruleB = { prototype | remoteIpPrefix = Just "10.0.0.0/8" }
+                  , expected = False
+                  }
+                , { description = "tcp does not match udp"
+                  , ruleA = { prototype | protocol = protocol "tcp" }
+                  , ruleB = { prototype | protocol = protocol "udp" }
+                  , expected = False
+                  }
+                , { description = "Protocol 6 does not match udp"
+                  , ruleA = { prototype | protocol = protocol "6" }
+                  , ruleB = { prototype | protocol = protocol "udp" }
+                  , expected = False
+                  }
+                , { description = "The same prefix with a different ethertype does not match"
+                  , ruleA = { prototype | remoteIpPrefix = Just "0.0.0.0/0" }
+                  , ruleB = { ipv6 | remoteIpPrefix = Just "0.0.0.0/0" }
+                  , expected = False
+                  }
+                , { description = "An unrestricted IPv4 rule does not match an unrestricted IPv6 rule"
+                  , ruleA = { prototype | remoteIpPrefix = Just "0.0.0.0/0" }
+                  , ruleB = { ipv6 | remoteIpPrefix = Just "::/0" }
+                  , expected = False
+                  }
+                , { description = "On IPv4 rules, icmp does not match ipv6-icmp"
+                  , ruleA = { prototype | protocol = protocol "icmp" }
+                  , ruleB = { prototype | protocol = protocol "ipv6-icmp" }
+                  , expected = False
+                  }
+                , { description = "0.0.0.0/0 does not match a remote group"
+                  , ruleA = { prototype | remoteIpPrefix = Just "0.0.0.0/0" }
+                  , ruleB = { prototype | remoteGroupUuid = Just "0b8e6f1c-5d2a-4f3e-9c7b-2a1d4e6f8a90" }
+                  , expected = False
+                  }
+                ]
+          in
+          describe "matchRule"
+            (List.map
+                (\{ description, ruleA, ruleB, expected } ->
+                    test description <|
+                        \_ ->
+                            Expect.equal (matchRule ruleA ruleB) expected
                 )
                 testCases
             )
@@ -140,6 +252,14 @@ securityGroupRuleSuite =
             [ test "Neutron's default egress rules count as the template's egress rules when descriptions are ignored" <|
                 \_ ->
                     compareSecurityGroupRuleListsIgnoringDescription [ neutronEgressIPv4, neutronEgressIPv6 ] template
+                        |> Expect.equal { extra = [], missing = templateIngress }
+            , test "Egress rules with an explicit unrestricted prefix count as the template's egress rules when descriptions are ignored" <|
+                \_ ->
+                    compareSecurityGroupRuleListsIgnoringDescription
+                        [ { neutronEgressIPv4 | remoteIpPrefix = Just "0.0.0.0/0" }
+                        , { neutronEgressIPv6 | remoteIpPrefix = Just "::/0" }
+                        ]
+                        template
                         |> Expect.equal { extra = [], missing = templateIngress }
             , test "A rule with a different impact is still extra when descriptions are ignored" <|
                 \_ ->

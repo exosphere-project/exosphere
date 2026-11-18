@@ -508,10 +508,12 @@ renderSecurityGroupListAndRules context project currentTime model securityGroups
                         , selectedSecurityGroups
                         )
 
-            rules =
+            -- The table shows these deduplicated by effect, but connectivity checks get every rule, since
+            -- deduplication can keep a rule written as protocol "6" and drop its "tcp" twin, which the
+            -- checks don't recognize as the same.
+            allRules =
                 List.concatMap .rules (appliedSecurityGroups ++ nextGroups)
                     |> List.append newRules
-                    |> uniqueBy matchRule
           in
           Element.column [ Element.alignTop, Element.spacing spacer.px24, Element.width Element.fill ]
             [ VH.tile
@@ -611,7 +613,7 @@ renderSecurityGroupListAndRules context project currentTime model securityGroups
                   SecurityGroupRulesTable.rulesTableWithRowCustomiser
                     context
                     (GetterSetters.projectIdentifier project)
-                    { rules = rules, securityGroupForUuid = GetterSetters.securityGroupLookup project }
+                    { rules = uniqueBy matchRule allRules, securityGroupForUuid = GetterSetters.securityGroupLookup project }
                     customiser
                 ]
             , let
@@ -632,7 +634,7 @@ renderSecurityGroupListAndRules context project currentTime model securityGroups
 
                         { isConnectivityBroken, connectivityChecks } =
                             VH.isConnectivityBroken context
-                                rules
+                                allRules
                                 { guacamoleRequired = guacamoleRequired, vncRequired = vncRequired }
                     in
                     if isConnectivityBroken then
