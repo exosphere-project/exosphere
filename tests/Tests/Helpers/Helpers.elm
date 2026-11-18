@@ -97,31 +97,60 @@ automaticFloatingIpOptionSuite =
 
         projectNetwork =
             network { isShared = False, isExternal = False }
+
+        portOnProjectNetwork : String -> OSTypes.Port
+        portOnProjectNetwork deviceOwner =
+            { uuid = "cafebabe-cafe-cafe-cafe-babebabebabe"
+            , deviceUuid = "some-device"
+            , adminStateUp = True
+            , status = "ACTIVE"
+            , fixedIps = [ "89.47.49.97" ]
+            , networkUuid = projectNetwork.uuid
+            , deviceOwner = deviceOwner
+            }
     in
     describe "Deciding whether the Automatic option assigns a floating IP"
         [ test "a private address gets a floating IP" <|
             \_ ->
-                Helpers.automaticFloatingIpOption [ ( "192.168.1.10", Just projectNetwork ) ]
+                Helpers.automaticFloatingIpOption [] [ ( "192.168.1.10", Just projectNetwork ) ]
                     |> Expect.equal (UseFloatingIp CreateNewFloatingIp Attemptable)
         , test "a private address does not wait for its network" <|
             \_ ->
-                Helpers.automaticFloatingIpOption [ ( "10.0.0.10", Nothing ) ]
+                Helpers.automaticFloatingIpOption [] [ ( "10.0.0.10", Nothing ) ]
                     |> Expect.equal (UseFloatingIp CreateNewFloatingIp Attemptable)
         , test "a public address on a shared network gets none" <|
             \_ ->
-                Helpers.automaticFloatingIpOption [ ( "149.165.150.10", Just (network { isShared = True, isExternal = False }) ) ]
+                Helpers.automaticFloatingIpOption [] [ ( "149.165.150.10", Just (network { isShared = True, isExternal = False }) ) ]
                     |> Expect.equal DoNotUseFloatingIp
         , test "a public address on an external network gets none" <|
             \_ ->
-                Helpers.automaticFloatingIpOption [ ( "149.165.150.10", Just (network { isShared = False, isExternal = True }) ) ]
+                Helpers.automaticFloatingIpOption [] [ ( "149.165.150.10", Just (network { isShared = False, isExternal = True }) ) ]
                     |> Expect.equal DoNotUseFloatingIp
-        , test "a public address on the project's own network gets a floating IP" <|
+        , describe "a public address on the project's own network with a router interface gets a floating IP, as on Infomaniak"
+            (List.map
+                (\deviceOwner ->
+                    test deviceOwner <|
+                        \_ ->
+                            Helpers.automaticFloatingIpOption [ portOnProjectNetwork deviceOwner ] [ ( "89.47.49.98", Just projectNetwork ) ]
+                                |> Expect.equal (UseFloatingIp CreateNewFloatingIp Attemptable)
+                )
+                [ "network:router_interface", "network:router_interface_distributed", "network:ha_router_replicated_interface" ]
+            )
+        , test "a public address on a directly routed network with no router interface gets none" <|
             \_ ->
-                Helpers.automaticFloatingIpOption [ ( "89.47.49.98", Just projectNetwork ) ]
-                    |> Expect.equal (UseFloatingIp CreateNewFloatingIp Attemptable)
+                Helpers.automaticFloatingIpOption [ portOnProjectNetwork "network:dhcp" ] [ ( "89.47.49.98", Just projectNetwork ) ]
+                    |> Expect.equal DoNotUseFloatingIp
+        , test "a router interface on another network does not count" <|
+            \_ ->
+                let
+                    routerPort =
+                        portOnProjectNetwork "network:router_interface"
+                in
+                Helpers.automaticFloatingIpOption [ { routerPort | networkUuid = "some-other-network" } ] [ ( "89.47.49.98", Just projectNetwork ) ]
+                    |> Expect.equal DoNotUseFloatingIp
         , test "a public address on a network not loaded yet waits" <|
             \_ ->
-                Helpers.automaticFloatingIpOption [ ( "89.47.49.98", Nothing ) ]
+                Helpers.automaticFloatingIpOption [] [ ( "89.47.49.98", Nothing ) ]
                     |> Expect.equal Automatic
         ]
 

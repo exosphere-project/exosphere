@@ -932,7 +932,7 @@ portsDecoder =
 
 portDecoder : Decode.Decoder OSTypes.Port
 portDecoder =
-    Decode.map6 OSTypes.Port
+    Decode.map7 OSTypes.Port
         (Decode.field "id" Decode.string)
         (Decode.field "device_id" Decode.string)
         (Decode.field "admin_state_up" Decode.bool)
@@ -941,6 +941,7 @@ portDecoder =
             (Decode.list (Decode.field "ip_address" Decode.string))
         )
         (Decode.field "network_id" Decode.string)
+        (Decode.field "device_owner" Decode.string)
 
 
 securityGroupsDecoder : Decode.Decoder (List OSTypes.SecurityGroup)

@@ -980,6 +980,7 @@ type alias Port =
     , status : String
     , fixedIps : List IpAddressValue
     , networkUuid : NetworkUuid
+    , deviceOwner : String
     }
 
 
