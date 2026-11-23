@@ -64,6 +64,10 @@ Each of these does the following:
 
 Then Exosphere loads in the browser, takes the Keystone auth token out of the address before any other script runs, accepting either form, and uses it to authenticate to OpenStack as the user. The federated login workflow is complete, and from here, Exosphere behaves exactly the same as if the user had logged in with raw OpenStack credentials.
 
+#### Breaking change: the token after `#`
+
+Exosphere reads the token from after `#` only in builds that include [!1157](https://gitlab.com/exosphere/exosphere/-/merge_requests/1157). Older builds read only `?token=`, so a redirector that sends `#token=` shows their users Page Not Found, not logged in, with the token in the address bar. If you deploy the redirector & the app separately, update Exosphere first. Builds that include !1157 accept either form, so the old implementation keeps working with them.
+
 #### How to Set Up NEW OIDC Redirector (Nginx JavaScript file)
 
 You get the new OIDC redirector _for free_ when you follow the [Exosphere Production Deployment](prod-deploy-maint.md) directions. If you are setting up a deployment your own way (not using those directions), then you need to:
