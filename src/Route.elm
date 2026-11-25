@@ -1,6 +1,7 @@
 module Route exposing
     ( ProjectRouteConstructor(..)
     , Route(..)
+    , ServerCreateParams
     , defaultLoginPage
     , defaultRoute
     , emptyListQuery
@@ -50,7 +51,7 @@ type ProjectRouteConstructor
     | ObjectStorageContainerDetail ObjectStorage.ContainerName (Maybe ObjectStorage.Prefix)
     | SecurityGroupDetail OSTypes.SecurityGroupUuid
     | SecurityGroupList
-    | ServerCreate OSTypes.ImageUuid String (Maybe (List OSTypes.FlavorId)) (Maybe Bool)
+    | ServerCreate ServerCreateParams
     | ServerCreateImage OSTypes.ServerUuid (Maybe String)
     | ServerConsoleLog OSTypes.ServerUuid
     | ServerDetail OSTypes.ServerUuid
@@ -66,6 +67,23 @@ type ProjectRouteConstructor
     | VolumeList
     | VolumeMountInstructions OSTypes.VolumeAttachment
     | Credentials
+
+
+{-| The create instance page's URL. `formFields` holds the rest of the form, keyed and written by
+`Page.ServerCreate`; it never holds the four keys the other fields are written under.
+-}
+type alias ServerCreateParams =
+    { imageUuid : OSTypes.ImageUuid
+    , imageName : String
+    , restrictFlavorIds : Maybe (List OSTypes.FlavorId)
+    , deployGuacamole : Maybe Bool
+    , formFields : Dict.Dict String String
+    }
+
+
+serverCreateKeys : List String
+serverCreateKeys =
+    [ "imageuuid", "imagename", "restrictflavorids", "deployguac" ]
 
 
 {-| Generates a url to the given route (including the project's path prefix if the app lives in a subdirectory).
@@ -183,12 +201,12 @@ toUrl maybePathPrefix route =
                         SecurityGroupList ->
                             ( [ "securitygroups" ], [] )
 
-                        ServerCreate imageUuid imageName restrictFlavorIds maybeDeployGuac ->
+                        ServerCreate params ->
                             ( [ "createserver" ]
-                            , [ ( "imageuuid", [ imageUuid ] )
-                              , ( "imagename", [ imageName ] )
+                            , [ ( "imageuuid", [ params.imageUuid ] )
+                              , ( "imagename", [ params.imageName ] )
                               , ( "restrictflavorids"
-                                , [ case restrictFlavorIds of
+                                , [ case params.restrictFlavorIds of
                                         Nothing ->
                                             "false"
 
@@ -197,7 +215,7 @@ toUrl maybePathPrefix route =
                                   ]
                                 )
                               , ( "deployguac"
-                                , [ case maybeDeployGuac of
+                                , [ case params.deployGuacamole of
                                         Just True ->
                                             "justtrue"
 
@@ -209,6 +227,9 @@ toUrl maybePathPrefix route =
                                   ]
                                 )
                               ]
+                                ++ (Dict.toList (withoutServerCreateKeys params.formFields)
+                                        |> List.map (Tuple.mapSecond List.singleton)
+                                   )
                             )
 
                         ServerCreateImage serverUuid maybeImageName ->
@@ -386,8 +407,14 @@ projectRouteWithoutIdentifiers projectRouteConstructor =
         SecurityGroupList ->
             SecurityGroupList
 
-        ServerCreate _ _ _ _ ->
-            ServerCreate "" "" Nothing Nothing
+        ServerCreate _ ->
+            ServerCreate
+                { imageUuid = ""
+                , imageName = ""
+                , restrictFlavorIds = Nothing
+                , deployGuacamole = Nothing
+                , formFields = Dict.empty
+                }
 
         ServerCreateImage _ _ ->
             ServerCreateImage ":server" Nothing
@@ -751,10 +778,15 @@ parseProjectRoute appUrl projectPath =
         [ "createserver" ] ->
             Just
                 (ServerCreate
-                    (queryOrEmpty "imageuuid")
-                    (queryOrEmpty "imagename")
-                    (query "restrictflavorids" |> Maybe.andThen parseRestrictFlavorIds)
-                    (query "deployguac" |> Maybe.andThen parseDeployGuac)
+                    { imageUuid = queryOrEmpty "imageuuid"
+                    , imageName = queryOrEmpty "imagename"
+                    , restrictFlavorIds = query "restrictflavorids" |> Maybe.andThen parseRestrictFlavorIds
+                    , deployGuacamole = query "deployguac" |> Maybe.andThen parseDeployGuac
+                    , formFields =
+                        appUrl.queryParameters
+                            |> Dict.map (\_ values -> List.head values |> Maybe.withDefault "")
+                            |> withoutServerCreateKeys
+                    }
                 )
 
         [ "createvolume" ] ->
@@ -778,6 +810,11 @@ parseProjectRoute appUrl projectPath =
 
         _ ->
             Nothing
+
+
+withoutServerCreateKeys : Dict.Dict String String -> Dict.Dict String String
+withoutServerCreateKeys formFields =
+    List.foldl Dict.remove formFields serverCreateKeys
 
 
 {-| The value is `false`, or `true` followed by the flavor IDs, each after an `@`, so the IDs start

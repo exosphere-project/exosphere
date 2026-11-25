@@ -1,5 +1,6 @@
 module State.Navigation exposing (Navigation(..), classify, viewStateToRoute)
 
+import Page.ServerCreate
 import Page.ServerList
 import Route
 import State.LoginChain
@@ -27,10 +28,11 @@ classify { credentialFileLoginChainIsActive } viewState route =
         NewPage
 
 
-{-| The route describing what the current page holds in its URL, for the pages that mirror each change
-of that state into the URL with `Route.replaceUrl`, which fires `onUrlChange` even for a URL it just
-set. Recognising that echo spares the page a rebuild and a refetch, and keeps whatever it holds
-outside the URL, such as the server list's row selection.
+{-| The route describing what the current page holds, for the pages that mirror changes to that state
+into their URL with `Route.replaceUrl`, which fires `onUrlChange` even for a URL it just set.
+Recognising that echo spares the page a rebuild and a refetch, and keeps whatever it holds outside the
+URL, such as the server list's row selection. The URL can lag this route, as the create instance form
+writes it only once changes pause.
 
 A page belongs here only if its route survives `Route.toUrl` then `Route.fromUrl` unchanged, or its
 own echo would not be recognised. Every other page returns `Nothing` and is rebuilt on any URL
@@ -51,6 +53,9 @@ viewStateToRoute viewState =
                 case projectViewConstructor of
                     FloatingIpAssign model ->
                         Just (Route.FloatingIpAssign model.ipUuid model.serverUuid)
+
+                    ServerCreate model ->
+                        Just (Route.ServerCreate (Page.ServerCreate.routeParams model))
 
                     ServerCreateImage model ->
                         Just (Route.ServerCreateImage model.serverUuid (Just model.imageName))

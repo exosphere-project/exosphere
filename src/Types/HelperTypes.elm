@@ -358,7 +358,9 @@ type alias CreateServerPageModel =
     , networkUuid : Maybe OSTypes.NetworkUuid
     , showAdvancedOptions : Bool
     , keypairName : Maybe String
+    , keypairChosen : Bool -- True once the page URL or the user chose a key, even None
     , securityGroupUuid : Maybe OSTypes.SecurityGroupUuid
+    , securityGroupFromUrl : Bool -- True once the page URL chose a security group, so the form shows its picker
     , deployGuacamole : Maybe Bool -- Nothing when cloud doesn't support Guacamole
     , deployDesktopEnvironment : Bool
     , installOperatingSystemUpdates : Bool
@@ -372,4 +374,7 @@ type alias CreateServerPageModel =
     , showFormInvalidToggleTip : Bool
     , createServerAttempted : Bool
     , randomServerName : String
+    , requestedFlavorId : Maybe OSTypes.FlavorId
+    , defaultFormFields : Dict String String
+    , urlWrite : Int -- Counts form changes, so only the last of a burst writes the page URL
     }

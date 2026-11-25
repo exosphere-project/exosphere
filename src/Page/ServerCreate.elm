@@ -1,5 +1,6 @@
-module Page.ServerCreate exposing (Model, Msg(..), init, update, view)
+module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults)
 
+import Dict exposing (Dict)
 import Element
 import Element.Background as Background
 import Element.Border as Border
@@ -28,6 +29,7 @@ import OpenStack.ServerNameValidator exposing (serverNameValidator)
 import OpenStack.Types as OSTypes exposing (securityGroupExoTags, securityGroupTaggedAs)
 import Page.QuotaUsage
 import Page.SecurityGroupRulesTable as SecurityGroupRulesTable
+import Process
 import Rest.Naming
 import Route
 import ServerDeploy exposing (cloudInitUserDataTemplate)
@@ -47,6 +49,7 @@ import Style.Widgets.Tag as Tag
 import Style.Widgets.Text as Text exposing (TextVariant(..))
 import Style.Widgets.ToggleTip
 import Style.Widgets.Validation exposing (FormErrorLevel(..), invalidMessage)
+import Task
 import Time
 import Types.Error exposing (HttpErrorWithBody)
 import Types.HelperTypes as HelperTypes
@@ -80,10 +83,12 @@ type Msg
     | GotVolSizeTextInput (Maybe NumericTextInput)
     | GotUserDataTemplate String
     | GotNetworks
+    | GotFlavors
     | GotNetworkUuid (Maybe OSTypes.NetworkUuid)
     | GotAutoAllocatedNetwork OSTypes.NetworkUuid
     | GotShowAdvancedOptions Bool
     | GotKeypairName (Maybe String)
+    | GotKeypairs
     | GotSecurityGroups (List OSTypes.SecurityGroup)
     | GotSecurityGroupUuid (Maybe OSTypes.SecurityGroupUuid)
     | GotDeployGuacamole (Maybe Bool)
@@ -96,12 +101,39 @@ type Msg
     | GotWorkflowPath String
     | GotWorkflowInputLoseFocus
     | GotInjectOpenStackCredentials Bool
+    | GotUrlWriteDue Int
     | SharedMsg SharedMsg.SharedMsg
     | NoOp
 
 
-init : View.Types.Context -> Project -> OSTypes.ImageUuid -> String -> Maybe (List OSTypes.FlavorId) -> Maybe Bool -> Model
-init context project imageUuid imageName restrictFlavorIds deployGuacamole =
+init : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
+init context project params =
+    let
+        withLoadedSecurityGroups model =
+            case project.securityGroups.data of
+                RDPP.DoHave securityGroups _ ->
+                    withProjectSecurityGroups context project securityGroups model
+
+                _ ->
+                    model
+
+        withLoadedKeypairs model =
+            case project.keypairs.data of
+                RDPP.DoHave _ _ ->
+                    withProjectKeypairs project model
+
+                _ ->
+                    model
+    in
+    initialForm context project params
+        |> withFormDefaults
+        |> applyFormFields (RDPP.toMaybe project.flavors) params.formFields
+        |> withLoadedSecurityGroups
+        |> withLoadedKeypairs
+
+
+initialForm : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
+initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGuacamole } =
     { serverName = ""
     , imageUuid = imageUuid
     , imageName = imageName
@@ -113,6 +145,7 @@ init context project imageUuid imageName restrictFlavorIds deployGuacamole =
     , networkUuid = Nothing
     , showAdvancedOptions = False
     , keypairName = initialKeypairName project
+    , keypairChosen = False
     , securityGroupUuid =
         case project.securityGroups.data of
             RDPP.DoHave securityGroups _ ->
@@ -123,6 +156,7 @@ init context project imageUuid imageName restrictFlavorIds deployGuacamole =
 
             _ ->
                 Nothing
+    , securityGroupFromUrl = False
     , deployGuacamole = deployGuacamole
     , deployDesktopEnvironment = False
     , installOperatingSystemUpdates = True
@@ -136,7 +170,391 @@ init context project imageUuid imageName restrictFlavorIds deployGuacamole =
     , showFormInvalidToggleTip = False
     , createServerAttempted = False
     , randomServerName = ""
+    , requestedFlavorId = Nothing
+    , defaultFormFields = Dict.empty
+    , urlWrite = 0
     }
+
+
+routeParams : Model -> Route.ServerCreateParams
+routeParams model =
+    { imageUuid = model.imageUuid
+    , imageName = model.imageName
+    , restrictFlavorIds = model.restrictFlavorIds
+    , deployGuacamole = model.deployGuacamole
+    , formFields = formFields model
+    }
+
+
+{-| The fields that differ from the form as it first opened, as the page URL carries them. A field
+emptied where it first held a value is written as an empty value.
+-}
+formFields : Model -> Dict String String
+formFields model =
+    formFieldCodecs
+        |> List.filterMap
+            (\codec ->
+                let
+                    value =
+                        codec.encode model
+                in
+                if value == Dict.get codec.key model.defaultFormFields then
+                    Nothing
+
+                else
+                    Just ( codec.key, Maybe.withDefault "" value )
+            )
+        |> Dict.fromList
+
+
+{-| Record the form as it stands as the defaults that `formFields` leaves out of the URL.
+-}
+withFormDefaults : Model -> Model
+withFormDefaults model =
+    { model | defaultFormFields = encodeFormFields model }
+
+
+{-| Record the value the page has just chosen for a field, such as a network once networks load, as
+that field's default, so the page's own choice stays out of the URL as it would had it been made at
+`init`.
+-}
+withFormDefault : String -> Model -> Model
+withFormDefault key model =
+    { model
+        | defaultFormFields =
+            Dict.update key (\_ -> Dict.get key (encodeFormFields model)) model.defaultFormFields
+    }
+
+
+encodeFormFields : Model -> Dict String String
+encodeFormFields model =
+    formFieldCodecs
+        |> List.filterMap (\codec -> codec.encode model |> Maybe.map (Tuple.pair codec.key))
+        |> Dict.fromList
+
+
+{-| Apply form fields from the page URL. Each value is a request: a count or option the form cannot
+read leaves the field as it was, and a flavor waits in `requestedFlavorId` until the project's flavors
+load, then falls back to the default if the form does not offer it. A security group the picker does
+not offer falls back to the default once the project's groups load, in `withDefaultSecurityGroup`. A
+network, key or floating IP is taken as given, even one the project lacks, for OpenStack to reject on create.
+
+A link that changes a field under Advanced Options opens them, so that nothing the link set applies
+out of sight. That includes turning Guacamole off, which the app's own links never do.
+
+TODO: Revalidate the form as the project's networks, keys and floating IPs arrive: flag a value from
+the URL that the project lacks and block Create, rather than leaving OpenStack to reject each instance.
+
+-}
+applyFormFields : Maybe (List OSTypes.Flavor) -> Dict String String -> Model -> Model
+applyFormFields maybeFlavors fields model =
+    let
+        applied =
+            List.foldl
+                (\codec model_ ->
+                    case Dict.get codec.key fields of
+                        Just value ->
+                            codec.decode maybeFlavors value model_
+
+                        Nothing ->
+                            model_
+                )
+                model
+                formFieldCodecs
+
+        changedAdvancedField =
+            formFields applied
+                |> Dict.keys
+                |> List.any (\key -> List.member key advancedOptionKeys)
+
+        guacamoleTurnedOff =
+            applied.deployGuacamole == Just False
+    in
+    if changedAdvancedField || guacamoleTurnedOff then
+        { applied | showAdvancedOptions = True }
+
+    else
+        applied
+
+
+{-| The URL keys of the fields shown under Advanced Options.
+-}
+advancedOptionKeys : List String
+advancedOptionKeys =
+    [ "osupdates", "network", "floatingip" ]
+
+
+{-| Record the project's default security group as the field's default, as the project's groups arrive,
+and choose it unless the page URL or the user chose a group the picker offers. Any other group, such
+as one in a link from another project, falls back to the default rather than failing Create or
+applying while the picker shows nothing chosen.
+-}
+withDefaultSecurityGroup : Maybe OSTypes.SecurityGroupUuid -> List OSTypes.SecurityGroupUuid -> Model -> Model
+withDefaultSecurityGroup defaultSecurityGroupUuid offeredSecurityGroupUuids model =
+    let
+        withDefault =
+            { model | defaultFormFields = Dict.update "securitygroup" (\_ -> defaultSecurityGroupUuid) model.defaultFormFields }
+
+        chosenGroupOffered =
+            case model.securityGroupUuid of
+                Just securityGroupUuid ->
+                    List.member securityGroupUuid offeredSecurityGroupUuids
+
+                Nothing ->
+                    False
+    in
+    if chosenGroupOffered then
+        withDefault
+
+    else
+        { withDefault | securityGroupUuid = defaultSecurityGroupUuid }
+
+
+withProjectSecurityGroups : View.Types.Context -> Project -> List OSTypes.SecurityGroup -> Model -> Model
+withProjectSecurityGroups context project securityGroups =
+    let
+        defaults =
+            List.filter (isDefaultSecurityGroup context project) securityGroups
+    in
+    withDefaultSecurityGroup
+        (defaults |> List.head |> Maybe.map .uuid)
+        (List.map .uuid (defaults ++ List.filter (securityGroupTaggedAs securityGroupExoTags.preset) securityGroups))
+
+
+type alias FormFieldCodec =
+    { key : String
+    , encode : Model -> Maybe String
+    , decode : Maybe (List OSTypes.Flavor) -> String -> Model -> Model
+    }
+
+
+{-| Every form field the page URL carries.
+
+Cloud-init user data, the workflow and writing OpenStack credentials to the instance are deliberately
+left out: a link that set them could run arbitrary code on the new instance, or send the user's
+credentials elsewhere. The workflow repository runs on the instance by design, and both it and its
+reference are written unescaped into the boot script, while its picker is hidden unless experimental
+features are on.
+
+TODO: Carry them only with a design that makes the user review the values a link supplied, such as a
+notice on arrival asking them to check the boot script, the workflow, and that credentials will be
+written to the instance, before they create it.
+
+-}
+formFieldCodecs : List FormFieldCodec
+formFieldCodecs =
+    [ { key = "name"
+      , encode = \model -> Just model.serverName
+      , decode = \_ value model -> { model | serverName = value }
+      }
+    , { key = "count"
+      , encode = \model -> Just (String.fromInt model.count)
+      , decode =
+            \_ value model ->
+                case String.toInt value of
+                    Just count ->
+                        if count >= 1 then
+                            { model | count = count }
+
+                        else
+                            model
+
+                    Nothing ->
+                        model
+      }
+    , { key = "flavor"
+      , encode =
+            \model ->
+                case ( model.requestedFlavorId, model.selectedFlavor ) of
+                    ( Just flavorId, _ ) ->
+                        Just flavorId
+
+                    ( Nothing, WithSelectedFlavor flavor ) ->
+                        Just flavor.id
+
+                    ( Nothing, DefaultFlavorSelection ) ->
+                        Nothing
+      , decode =
+            \maybeFlavors value model ->
+                case ( value, maybeFlavors ) of
+                    ( "", _ ) ->
+                        { model | selectedFlavor = DefaultFlavorSelection, requestedFlavorId = Nothing }
+
+                    ( _, Just flavors ) ->
+                        resolveRequestedFlavor flavors value model
+
+                    ( _, Nothing ) ->
+                        { model | requestedFlavorId = Just value }
+      }
+    , { key = {- @nonlocalized -} "volume"
+      , encode =
+            \model ->
+                model.volSizeTextInput
+                    |> Maybe.map
+                        (\volSize ->
+                            case volSize of
+                                ValidNumericTextInput size ->
+                                    String.fromInt size
+
+                                InvalidNumericTextInput text ->
+                                    text
+
+                                BlankNumericTextInput ->
+                                    ""
+                        )
+      , decode =
+            \_ value model ->
+                { model
+                    | volSizeTextInput =
+                        Just
+                            (case String.toInt value of
+                                Just size ->
+                                    ValidNumericTextInput size
+
+                                Nothing ->
+                                    -- The disk size box is required, so it reads an empty value as invalid,
+                                    -- blocking Create, rather than as blank, which creates no volume.
+                                    InvalidNumericTextInput value
+                            )
+                }
+      }
+    , { key = "network"
+      , encode = .networkUuid
+      , decode = \_ value model -> { model | networkUuid = nonEmpty value }
+      }
+    , { key = "floatingip"
+      , encode =
+            \model ->
+                Just
+                    (case model.floatingIpCreationOption of
+                        Automatic ->
+                            "auto"
+
+                        DoNotUseFloatingIp ->
+                            "none"
+
+                        UseFloatingIp CreateNewFloatingIp _ ->
+                            "new"
+
+                        UseFloatingIp (UseExistingFloatingIp ipUuid) _ ->
+                            ipUuid
+                    )
+      , decode =
+            \_ value model ->
+                case value of
+                    "" ->
+                        model
+
+                    "auto" ->
+                        { model | floatingIpCreationOption = Automatic }
+
+                    "none" ->
+                        { model | floatingIpCreationOption = DoNotUseFloatingIp }
+
+                    "new" ->
+                        { model | floatingIpCreationOption = UseFloatingIp CreateNewFloatingIp Unknown }
+
+                    ipUuid ->
+                        { model | floatingIpCreationOption = UseFloatingIp (UseExistingFloatingIp ipUuid) Unknown }
+      }
+    , { key = "keypair"
+      , encode = .keypairName
+      , decode = \_ value model -> { model | keypairName = nonEmpty value, keypairChosen = True }
+      }
+    , { key = "securitygroup"
+      , encode = .securityGroupUuid
+      , decode =
+            \_ value model ->
+                { model
+                    | securityGroupUuid = nonEmpty value
+                    , securityGroupFromUrl = not (String.isEmpty value)
+                }
+      }
+    , boolFormField "desktop" .deployDesktopEnvironment (\value model -> { model | deployDesktopEnvironment = value })
+    , boolFormField "osupdates" .installOperatingSystemUpdates (\value model -> { model | installOperatingSystemUpdates = value })
+    , boolFormField "advanced" .showAdvancedOptions (\value model -> { model | showAdvancedOptions = value })
+    ]
+
+
+boolFormField : String -> (Model -> Bool) -> (Bool -> Model -> Model) -> FormFieldCodec
+boolFormField key get set =
+    { key = key
+    , encode =
+        \model ->
+            Just
+                (if get model then
+                    "true"
+
+                 else
+                    "false"
+                )
+    , decode =
+        \_ value model ->
+            case value of
+                "true" ->
+                    set True model
+
+                "false" ->
+                    set False model
+
+                _ ->
+                    model
+    }
+
+
+nonEmpty : String -> Maybe String
+nonEmpty value =
+    if String.isEmpty value then
+        Nothing
+
+    else
+        Just value
+
+
+{-| A flavor this form does not offer, or one that no longer exists, falls back to the default.
+-}
+resolveRequestedFlavor : List OSTypes.Flavor -> OSTypes.FlavorId -> Model -> Model
+resolveRequestedFlavor flavors flavorId model =
+    { model
+        | selectedFlavor =
+            getAllowedFlavors model flavors
+                |> List.filter (\flavor -> flavor.id == flavorId)
+                |> List.head
+                |> Maybe.map WithSelectedFlavor
+                |> Maybe.withDefault DefaultFlavorSelection
+        , requestedFlavorId = Nothing
+    }
+
+
+{-| Record the key the page chooses by default, as the user's keys arrive, and choose it unless the page
+URL or the user already chose a key. A key chosen elsewhere, even None, stays, and stays in the URL
+because it now differs from the default. A chosen key the user lacks, such as one in a link from
+someone else, falls back to the default rather than failing Create.
+-}
+withDefaultKeypair : Maybe OSTypes.KeypairName -> List OSTypes.KeypairName -> Model -> Model
+withDefaultKeypair defaultKeypairName keypairNames model =
+    let
+        withDefault =
+            { model | defaultFormFields = Dict.update "keypair" (\_ -> defaultKeypairName) model.defaultFormFields }
+
+        chosenKeypairMissing =
+            case model.keypairName of
+                Just keypairName ->
+                    not (List.member keypairName keypairNames)
+
+                Nothing ->
+                    False
+    in
+    if model.keypairChosen && not chosenKeypairMissing then
+        withDefault
+
+    else
+        { withDefault | keypairName = defaultKeypairName, keypairChosen = False }
+
+
+withProjectKeypairs : Project -> Model -> Model
+withProjectKeypairs project =
+    withDefaultKeypair (initialKeypairName project) (project.keypairs |> RDPP.withDefault [] |> List.map .name)
 
 
 initialKeypairName : Project -> Maybe OSTypes.KeypairName
@@ -216,7 +634,57 @@ getAllowedFlavors model projectFlavors =
 
 
 update : Msg -> SharedModel -> Project -> Model -> ( Model, Cmd Msg, SharedMsg.SharedMsg )
-update msg { viewContext } project model =
+update msg sharedModel project model =
+    case msg of
+        GotUrlWriteDue urlWrite ->
+            if urlWrite == model.urlWrite then
+                ( model
+                , Route.replaceUrl sharedModel.viewContext <|
+                    Route.ProjectRoute (GetterSetters.projectIdentifier project) <|
+                        Route.ServerCreate (routeParams model)
+                , SharedMsg.NoOp
+                )
+
+            else
+                ( model, Cmd.none, SharedMsg.NoOp )
+
+        _ ->
+            let
+                ( newModel, cmd, sharedMsg ) =
+                    updateForm msg sharedModel project model
+            in
+            if routeParams newModel == routeParams model then
+                ( newModel, cmd, sharedMsg )
+
+            else
+                let
+                    awaitingWrite =
+                        { newModel | urlWrite = newModel.urlWrite + 1 }
+                in
+                ( awaitingWrite
+                , Cmd.batch
+                    [ cmd
+                    , Process.sleep urlWriteDelayMs
+                        |> Task.perform (\_ -> GotUrlWriteDue awaitingWrite.urlWrite)
+                    ]
+                , sharedMsg
+                )
+
+
+{-| How long the form waits for changes to stop before writing them to the page URL. Writing on every
+change lets a dragged slider or a held key exceed browsers' rate limits on `history.replaceState`:
+WebKit throws a SecurityError past 100 calls in 10 seconds (`perStateObjectTimeSpanLimit` in
+WebCore's History.cpp), which stops the Elm runtime running any further commands, and Blink & Gecko
+silently drop calls past 200, leaving the URL behind the form. A burst of changes makes one write, so
+writes reach the browser at least a delay apart, which keeps even steady editing to 20 in 10 seconds.
+-}
+urlWriteDelayMs : Float
+urlWriteDelayMs =
+    500
+
+
+updateForm : Msg -> SharedModel -> Project -> Model -> ( Model, Cmd Msg, SharedMsg.SharedMsg )
+updateForm msg { viewContext } project model =
     case msg of
         GotRandomServerName name ->
             ( { model | randomServerName = name, serverName = name }, Cmd.none, SharedMsg.NoOp )
@@ -263,7 +731,7 @@ update msg { viewContext } project model =
             if model.networkUuid == Nothing then
                 case Helpers.newServerNetworkOptions project of
                     AutoSelectedNetwork netUuid ->
-                        ( { model | networkUuid = Just netUuid }, Cmd.none, SharedMsg.NoOp )
+                        ( withFormDefault "network" { model | networkUuid = Just netUuid }, Cmd.none, SharedMsg.NoOp )
 
                     _ ->
                         ( model, Cmd.none, SharedMsg.NoOp )
@@ -271,45 +739,41 @@ update msg { viewContext } project model =
             else
                 ( model, Cmd.none, SharedMsg.NoOp )
 
+        GotFlavors ->
+            -- SharedModel just updated with new flavors, so a flavor the page URL asked for can be found.
+            case ( model.requestedFlavorId, RDPP.toMaybe project.flavors ) of
+                ( Just flavorId, Just flavors ) ->
+                    ( resolveRequestedFlavor flavors flavorId model, Cmd.none, SharedMsg.NoOp )
+
+                _ ->
+                    ( model, Cmd.none, SharedMsg.NoOp )
+
         GotNetworkUuid maybeNetworkUuid ->
             ( { model | networkUuid = maybeNetworkUuid }, Cmd.none, SharedMsg.NoOp )
 
         GotAutoAllocatedNetwork autoAllocatedNetworkUuid ->
-            ( { model
-                | networkUuid =
-                    if model.networkUuid == Nothing then
-                        Just autoAllocatedNetworkUuid
+            if model.networkUuid == Nothing then
+                ( withFormDefault "network" { model | networkUuid = Just autoAllocatedNetworkUuid }, Cmd.none, SharedMsg.NoOp )
 
-                    else
-                        model.networkUuid
-              }
-            , Cmd.none
-            , SharedMsg.NoOp
-            )
+            else
+                ( model, Cmd.none, SharedMsg.NoOp )
 
         GotShowAdvancedOptions showAdvancedOptions ->
             ( { model | showAdvancedOptions = showAdvancedOptions }, Cmd.none, SharedMsg.NoOp )
 
         GotKeypairName maybeKeypairName ->
-            ( { model | keypairName = maybeKeypairName }, Cmd.none, SharedMsg.NoOp )
+            ( { model | keypairName = maybeKeypairName, keypairChosen = True }, Cmd.none, SharedMsg.NoOp )
+
+        GotKeypairs ->
+            -- SharedModel just updated with new keys, so the page can choose the default key it could not choose
+            -- if it opened before they loaded.
+            ( withProjectKeypairs project model, Cmd.none, SharedMsg.NoOp )
 
         GotSecurityGroupUuid maybeSecurityGroupUuid ->
             ( { model | securityGroupUuid = maybeSecurityGroupUuid }, Cmd.none, SharedMsg.NoOp )
 
         GotSecurityGroups securityGroups ->
-            -- SharedModel just updated with new security groups. If we don't have anything selected yet, choose the default.
-            if model.securityGroupUuid == Nothing then
-                let
-                    defaultSecurityGroupUuid =
-                        securityGroups
-                            |> List.filter (isDefaultSecurityGroup viewContext project)
-                            |> List.head
-                            |> Maybe.map .uuid
-                in
-                ( { model | securityGroupUuid = defaultSecurityGroupUuid }, Cmd.none, SharedMsg.NoOp )
-
-            else
-                ( model, Cmd.none, SharedMsg.NoOp )
+            ( withProjectSecurityGroups viewContext project securityGroups model, Cmd.none, SharedMsg.NoOp )
 
         GotDeployGuacamole maybeDeployGuacamole ->
             ( { model | deployGuacamole = maybeDeployGuacamole }, Cmd.none, SharedMsg.NoOp )
@@ -400,6 +864,10 @@ update msg { viewContext } project model =
         SharedMsg sharedMsg ->
             ( model, Cmd.none, sharedMsg )
 
+        GotUrlWriteDue _ ->
+            -- Handled by `update`, which owns the page URL.
+            ( model, Cmd.none, SharedMsg.NoOp )
+
         NoOp ->
             ( model, Cmd.none, SharedMsg.NoOp )
 
@@ -479,6 +947,31 @@ capacitiesFor context project model flavor computeQuota volumeQuota =
                 |> Maybe.andThen Style.Widgets.NumericTextInput.NumericTextInput.toMaybe
         , volumeQuota = volumeQuota
         }
+
+
+{-| The most instances the form offers to create at once. A historical cap (2022) for browser
+responsiveness: creating many at a time made Exosphere slow and unresponsive.
+
+TODO: Revisit this cap, which rests on a performance assumption. Measure where the browser actually
+slows down, or create a batch in one request with Nova's multi-create (`min_count` / `max_count`)
+instead of one request per instance.
+
+-}
+countAvailPerApp : Int
+countAvailPerApp =
+    25
+
+
+{-| The most instances the current selection lets the form create at once. A count above it, asked
+for by the page URL or left behind when limits load or tighten, blocks Create instead of being lowered,
+so the URL keeps asking for what it asked for.
+-}
+maxCreatableCount : View.Types.Context -> Project -> Model -> OSTypes.Flavor -> OSTypes.ComputeQuota -> OSTypes.VolumeQuota -> Int
+maxCreatableCount context project model flavor computeQuota volumeQuota =
+    capacitiesFor context project model flavor computeQuota volumeQuota
+        |> FlavorLimits.maxCount
+        |> Maybe.map (min countAvailPerApp)
+        |> Maybe.withDefault countAvailPerApp
 
 
 view : View.Types.Context -> Project -> Time.Posix -> Model -> Element.Element Msg
@@ -592,6 +1085,9 @@ view context project currentTime model =
                 hasAvailableResources =
                     List.any identity flavorAvailability
 
+                countExceedsLimits =
+                    model.count > maxCreatableCount context project model flavor computeQuota volumeQuota
+
                 invalidVolSizeTextInput =
                     case model.volSizeTextInput of
                         Just (InvalidNumericTextInput _) ->
@@ -606,7 +1102,9 @@ view context project currentTime model =
                 invalidInputs =
                     invalidVolSizeTextInput
                         || invalidWorkflowTextInput
+                        || keypairAwaitingKeys
                         || selectedFlavorExceedsLimits
+                        || countExceedsLimits
                         || not hasAvailableResources
                         || (compareDiskSize project model |> Helpers.ValidationResult.isInvalid)
 
@@ -663,11 +1161,19 @@ view context project currentTime model =
                                     else
                                         []
 
+                                invalidCountField =
+                                    if countExceedsLimits then
+                                        [ context.localization.virtualComputer ++ " count" ]
+
+                                    else
+                                        []
+
                                 invalidFormFields =
                                     invalidNameFormField
                                         ++ invalidVolSizeField
                                         ++ invalidWorkflowField
                                         ++ invalidFlavorField
+                                        ++ invalidCountField
                             in
                             ( Nothing, Just invalidFormFields )
 
@@ -705,6 +1211,14 @@ view context project currentTime model =
                     else if selectedFlavorExceedsLimits then
                         invalidMessage context.palette <|
                             FlavorLimits.invalidSelectionMessage context.localization
+
+                    else if keypairAwaitingKeys then
+                        Text.body <|
+                            String.join " "
+                                [ "Loading your"
+                                , Helpers.String.pluralize context.localization.pkiPublicKeyForSsh
+                                , "to check the one this link chose"
+                                ]
 
                     else
                         case maybeInvalidFormFields of
@@ -747,6 +1261,16 @@ view context project currentTime model =
                 hasAnyKeypairs : Bool
                 hasAnyKeypairs =
                     project.keypairs |> RDPP.withDefault [] |> List.isEmpty |> not
+
+                -- Only a link can choose a key before the user's keys load. Create waits for them, so the
+                -- key is shown, and one the user lacks falls back to the default, before it can be used.
+                keypairAwaitingKeys : Bool
+                keypairAwaitingKeys =
+                    model.keypairName /= Nothing && RDPP.toMaybe project.keypairs == Nothing
+
+                keypairPickerUpFront : Bool
+                keypairPickerUpFront =
+                    hasAnyKeypairs || keypairAwaitingKeys
 
                 maybeOperatingSystem =
                     maybeImage |> Maybe.andThen detectImageOperatingSystem
@@ -851,13 +1375,14 @@ view context project currentTime model =
             , countPicker context project model computeQuota volumeQuota flavor
             , desktopEnvironmentPicker context project model
             , customWorkflowInput context project model
-            , if hasAnyKeypairs then
+            , if keypairPickerUpFront then
                 keypairPicker context project model
 
               else
                 -- No keypairs, so show this further down in advanced options
                 Element.none
-            , if context.experimentalFeaturesEnabled then
+            , -- A group a link chose shows even without experimental features, rather than applying out of sight.
+              if context.experimentalFeaturesEnabled || model.securityGroupFromUrl then
                 securityGroupPicker context project model
 
               else
@@ -887,7 +1412,7 @@ view context project currentTime model =
                             , networkPicker context project model
                             , floatingIpPicker context project model
                             , openStackCredentialInjectionInput context project model
-                            , if hasAnyKeypairs then
+                            , if keypairPickerUpFront then
                                 -- Show this further up, outside of the advanced options
                                 Element.none
 
@@ -1168,9 +1693,8 @@ countPicker context project model computeQuota volumeQuota flavor =
         countAvailPerQuota =
             FlavorLimits.maxCount limits
 
-        -- Exosphere becomes slow and unresponsive in the browser if the user creates too many instances at a time, this prevents that.
-        countAvailPerApp =
-            25
+        maxCount =
+            maxCreatableCount context project model flavor computeQuota volumeQuota
     in
     Element.column [ Element.spacing spacer.px12 ]
         [ Element.row [ Element.spacing spacer.px12 ]
@@ -1266,9 +1790,7 @@ countPicker context project model computeQuota volumeQuota flavor =
                 , label = Input.labelHidden "How many?"
                 , min = 1
                 , max =
-                    countAvailPerQuota
-                        |> Maybe.map (\countAvailPerQuota_ -> min countAvailPerQuota_ countAvailPerApp)
-                        |> Maybe.withDefault countAvailPerApp
+                    maxCount
                         -- A limit with no headroom left yields a capacity of zero,
                         -- which would otherwise put the maximum below the minimum.
                         |> max 1
@@ -1295,6 +1817,30 @@ countPicker context project model computeQuota volumeQuota flavor =
                 Nothing ->
                     Element.none
             ]
+        , if model.count > maxCount then
+            Element.column [ Element.spacing spacer.px8 ]
+                [ invalidMessage context.palette <|
+                    String.join " "
+                        [ "This form asks for"
+                        , humanCount locale model.count
+                        , (context.localization.virtualComputer |> Helpers.String.pluralize) ++ ","
+                        , "but at most"
+                        , humanCount locale maxCount
+                        , "can be created."
+                        ]
+                , if maxCount >= 1 then
+                    Button.default
+                        context.palette
+                        { text = "Use " ++ humanCount locale maxCount
+                        , onPress = Just (GotCount maxCount)
+                        }
+
+                  else
+                    Element.none
+                ]
+
+          else
+            Element.none
         ]
 
 
@@ -1728,13 +2274,13 @@ skipOperatingSystemUpdatesPicker context model =
             Alert.alert []
                 context.palette
                 { state = Alert.Warning
-                , showIcon = False
+                , showIcon = True
                 , showContainer = True
                 , content =
                     Element.paragraph []
                         [ Element.text <|
                             String.concat
-                                [ "Warning: Skipping operating system updates is a security risk, especially when launching "
+                                [ "Skipping operating system updates is a security risk, especially when launching "
                                 , Helpers.String.indefiniteArticle context.localization.virtualComputer
                                 , " "
                                 , context.localization.virtualComputer
@@ -1756,27 +2302,48 @@ networkPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 networkPicker context project model =
     let
         guidance =
-            let
-                networkOptions =
-                    Helpers.newServerNetworkOptions project
+            case ( Helpers.newServerNetworkOptions project, model.networkUuid ) of
+                ( AutoSelectedNetwork chosenUuid, Just networkUuid ) ->
+                    if networkUuid == chosenUuid then
+                        Alert.alert [ Element.padding 0 ]
+                            context.palette
+                            { state = Alert.Info
+                            , showIcon = True
+                            , showContainer = False
+                            , content =
+                                Element.paragraph []
+                                    [ Element.text "Exosphere chose this network for you. Please only change this if you know what you are doing." ]
+                            }
 
-                withTextColor : String -> Element.Element msg
-                withTextColor text =
-                    Element.paragraph
-                        [ Font.color (SH.toElementColor context.palette.danger.textOnNeutralBG) ]
-                        [ Element.text text ]
+                    else
+                        Alert.alert []
+                            context.palette
+                            { state = Alert.Warning
+                            , showIcon = True
+                            , showContainer = True
+                            , content =
+                                Element.paragraph []
+                                    [ Element.text <|
+                                        "This isn't the network Exosphere chose. Make sure the "
+                                            ++ context.localization.virtualComputer
+                                            ++ " can still be reached on it."
+                                    ]
+                            }
 
-                canChoose : Bool
-                canChoose =
-                    networkOptions == ManualNetworkSelection && model.networkUuid == Nothing
-            in
-            withTextColor
-                (if canChoose then
-                    "Please choose a network."
+                ( AutoSelectedNetwork _, Nothing ) ->
+                    invalidMessage context.palette "Please choose a network."
 
-                 else
-                    "Please only change this if you know what you are doing."
-                )
+                ( ManualNetworkSelection, Nothing ) ->
+                    invalidMessage context.palette "Please choose a network."
+
+                ( NoneAvailable, _ ) ->
+                    invalidMessage context.palette <|
+                        "No networks are available. Please contact your "
+                            ++ context.localization.openstackWithOwnKeystone
+                            ++ " administrator."
+
+                _ ->
+                    Element.none
 
         picker =
             let
@@ -1984,9 +2551,27 @@ keypairPicker context project model =
         ]
 
 
+{-| The security group Create will use: the one chosen, or Exosphere's default when none is chosen or
+the chosen one is not among the project's groups, as the create request itself falls back to.
+-}
+effectiveSecurityGroup : View.Types.Context -> Project -> Model -> Maybe OSTypes.SecurityGroup
+effectiveSecurityGroup context project model =
+    case model.securityGroupUuid |> Maybe.andThen (GetterSetters.securityGroupLookup project) of
+        Just securityGroup ->
+            Just securityGroup
+
+        Nothing ->
+            RDPP.withDefault [] project.securityGroups
+                |> List.filter (isDefaultSecurityGroup context project)
+                |> List.head
+
+
 securityGroupPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 securityGroupPicker context project model =
     let
+        maybeEffectiveSecurityGroup =
+            effectiveSecurityGroup context project model
+
         securityGroupAsOption : OSTypes.SecurityGroup -> Input.Option (Maybe String) Msg
         securityGroupAsOption securityGroup =
             let
@@ -2031,6 +2616,7 @@ securityGroupPicker context project model =
 
         renderSecurityGroups securityGroups =
             let
+                -- `withProjectSecurityGroups` falls back to the default for any group not offered here.
                 presets =
                     securityGroups
                         |> List.filter (securityGroupTaggedAs securityGroupExoTags.preset)
@@ -2043,15 +2629,13 @@ securityGroupPicker context project model =
                 { label = Input.labelHidden promptText
                 , onChange = \securityGroupUuid -> GotSecurityGroupUuid <| securityGroupUuid
                 , options = List.map securityGroupAsOption (defaults ++ presets)
-                , selected = Just model.securityGroupUuid
+                , selected = Just (Maybe.map .uuid maybeEffectiveSecurityGroup)
                 }
 
         connectivityWarningView =
             let
                 maybeSecurityGroupRules =
-                    model.securityGroupUuid
-                        |> Maybe.andThen (GetterSetters.securityGroupLookup project)
-                        |> Maybe.map .rules
+                    Maybe.map .rules maybeEffectiveSecurityGroup
 
                 { isConnectivityBroken, connectivityChecks } =
                     VH.isConnectivityBroken context
