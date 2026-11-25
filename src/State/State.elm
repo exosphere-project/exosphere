@@ -88,6 +88,7 @@ import Set
 import State.Auth
 import State.Error
 import State.LoginChain
+import State.Navigation
 import State.ViewState as ViewStateHelpers
 import Style.Widgets.NumericTextInput.NumericTextInput
 import Style.Widgets.Toast as Toast
@@ -2496,9 +2497,32 @@ processProjectSpecificMsg outerModel project msg =
                         newSharedModel =
                             GetterSetters.modelUpdateProject sharedModel newProject
                     in
-                    ( { outerModel | sharedModel = newSharedModel }
-                    , Route.pushUrl sharedModel.viewContext (Route.ProjectRoute (GetterSetters.projectIdentifier project) Route.KeypairList)
-                    )
+                    case State.Navigation.keypairUploadReturn outerModel.viewState (GetterSetters.projectIdentifier project) keypair.name of
+                        Just returnRoute ->
+                            let
+                                -- Build the form now and give it its own URL, which leaves out the defaults the
+                                -- return route may carry, so the form recognises the URL change as its own echo
+                                -- and keeps the confirmation of the upload.
+                                ( returnedOuterModel, buildCmd ) =
+                                    ViewStateHelpers.buildPage returnRoute newSharedModel outerModel
+
+                                confirmedViewState =
+                                    State.Navigation.confirmKeypairUpload keypair.name returnedOuterModel.viewState
+                            in
+                            ( { returnedOuterModel | viewState = confirmedViewState }
+                            , Cmd.batch
+                                [ buildCmd
+
+                                -- Replace the finished upload page, so Back leaves the form rather than revisiting it.
+                                , Route.replaceUrl sharedModel.viewContext
+                                    (State.Navigation.viewStateToRoute confirmedViewState |> Maybe.withDefault returnRoute)
+                                ]
+                            )
+
+                        Nothing ->
+                            ( { outerModel | sharedModel = newSharedModel }
+                            , Route.pushUrl sharedModel.viewContext (Route.ProjectRoute (GetterSetters.projectIdentifier project) Route.KeypairList)
+                            )
 
                 Err e ->
                     let

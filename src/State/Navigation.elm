@@ -1,9 +1,11 @@
-module State.Navigation exposing (Navigation(..), classify, viewStateToRoute)
+module State.Navigation exposing (Navigation(..), classify, confirmKeypairUpload, keypairUploadReturn, viewStateToRoute)
 
+import OpenStack.Types as OSTypes
 import Page.ServerCreate
 import Page.ServerList
 import Route
 import State.LoginChain
+import Types.HelperTypes as HelperTypes
 import Types.View exposing (NonProjectViewConstructor(..), ProjectViewConstructor(..), ViewState(..))
 
 
@@ -68,6 +70,38 @@ viewStateToRoute viewState =
 
                     _ ->
                         Nothing
+
+
+{-| The create instance form to go back to once an SSH key is uploaded, with the new key chosen: the
+form the upload page was opened from, if the user is still on that page in the key's project.
+`Nothing` once the user has moved on, so the upload does not pull them back.
+-}
+keypairUploadReturn : ViewState -> HelperTypes.ProjectIdentifier -> OSTypes.KeypairName -> Maybe Route.Route
+keypairUploadReturn viewState projectIdentifier keypairName =
+    case viewState of
+        ProjectView viewProjectIdentifier (KeypairCreate { returnTo }) ->
+            if viewProjectIdentifier == projectIdentifier then
+                returnTo
+                    |> Maybe.map (Page.ServerCreate.routeParamsWithKeypair keypairName >> Route.ServerCreate >> Route.ProjectRoute projectIdentifier)
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| The create instance form built for `keypairUploadReturn`'s route, confirming the uploaded key. The
+confirmation lives outside the URL, so the form keeps it through that route's echo and drops it on reload.
+-}
+confirmKeypairUpload : OSTypes.KeypairName -> ViewState -> ViewState
+confirmKeypairUpload keypairName viewState =
+    case viewState of
+        ProjectView projectIdentifier (ServerCreate model) ->
+            ProjectView projectIdentifier (ServerCreate { model | uploadedKeypairName = Just keypairName })
+
+        _ ->
+            viewState
 
 
 isSelectingRegions : ViewState -> Bool

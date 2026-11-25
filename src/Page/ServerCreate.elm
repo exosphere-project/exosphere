@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults)
+module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, routeParamsWithKeypair, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults)
 
 import Dict exposing (Dict)
 import Element
@@ -48,7 +48,7 @@ import Style.Widgets.Spinner as Spinner
 import Style.Widgets.Tag as Tag
 import Style.Widgets.Text as Text exposing (TextVariant(..))
 import Style.Widgets.ToggleTip
-import Style.Widgets.Validation exposing (FormErrorLevel(..), invalidMessage)
+import Style.Widgets.Validation exposing (FormErrorLevel(..), invalidMessage, warningMessage)
 import Task
 import Time
 import Types.Error exposing (HttpErrorWithBody)
@@ -146,6 +146,7 @@ initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGua
     , showAdvancedOptions = False
     , keypairName = initialKeypairName project
     , keypairChosen = False
+    , uploadedKeypairName = Nothing
     , securityGroupUuid =
         case project.securityGroups.data of
             RDPP.DoHave securityGroups _ ->
@@ -184,6 +185,19 @@ routeParams model =
     , deployGuacamole = model.deployGuacamole
     , formFields = formFields model
     }
+
+
+{-| The create page's URL with the given SSH key chosen, such as one the user has just uploaded on the
+way from the form.
+-}
+routeParamsWithKeypair : OSTypes.KeypairName -> Route.ServerCreateParams -> Route.ServerCreateParams
+routeParamsWithKeypair keypairName params =
+    { params | formFields = Dict.insert keypairFormFieldKey keypairName params.formFields }
+
+
+keypairFormFieldKey : String
+keypairFormFieldKey =
+    "keypair"
 
 
 {-| The fields that differ from the form as it first opened, as the page URL carries them. A field
@@ -457,7 +471,7 @@ formFieldCodecs =
                     ipUuid ->
                         { model | floatingIpCreationOption = UseFloatingIp (UseExistingFloatingIp ipUuid) Unknown }
       }
-    , { key = "keypair"
+    , { key = keypairFormFieldKey
       , encode = .keypairName
       , decode = \_ value model -> { model | keypairName = nonEmpty value, keypairChosen = True }
       }
@@ -535,7 +549,7 @@ withDefaultKeypair : Maybe OSTypes.KeypairName -> List OSTypes.KeypairName -> Mo
 withDefaultKeypair defaultKeypairName keypairNames model =
     let
         withDefault =
-            { model | defaultFormFields = Dict.update "keypair" (\_ -> defaultKeypairName) model.defaultFormFields }
+            { model | defaultFormFields = Dict.update keypairFormFieldKey (\_ -> defaultKeypairName) model.defaultFormFields }
 
         chosenKeypairMissing =
             case model.keypairName of
@@ -762,7 +776,8 @@ updateForm msg { viewContext } project model =
             ( { model | showAdvancedOptions = showAdvancedOptions }, Cmd.none, SharedMsg.NoOp )
 
         GotKeypairName maybeKeypairName ->
-            ( { model | keypairName = maybeKeypairName, keypairChosen = True }, Cmd.none, SharedMsg.NoOp )
+            -- Drop the upload confirmation, which says the uploaded key is the one chosen
+            ( { model | keypairName = maybeKeypairName, keypairChosen = True, uploadedKeypairName = Nothing }, Cmd.none, SharedMsg.NoOp )
 
         GotKeypairs ->
             -- SharedModel just updated with new keys, so the page can choose the default key it could not choose
@@ -1451,6 +1466,7 @@ view context project currentTime model =
                     |> Helpers.String.toTitleCase
                 ]
             )
+        , uploadedKeypairNotice context model
         , Element.column
             [ -- Keeps form fields from displaying too wide
               Element.width (Element.maximum 600 Element.fill)
@@ -2533,7 +2549,7 @@ keypairPicker context project model =
                 String.concat [ "Upload a new ", context.localization.pkiPublicKeyForSsh ]
           in
           Element.link []
-            { url = Route.toUrl context.urlPathPrefix (Route.ProjectRoute (GetterSetters.projectIdentifier project) <| Route.KeypairCreate)
+            { url = Route.toUrl context.urlPathPrefix (Route.ProjectRoute (GetterSetters.projectIdentifier project) <| Route.KeypairCreate (Just (routeParams model)))
             , label =
                 Widget.iconButton
                     (SH.materialStyle context.palette).button
@@ -2548,7 +2564,68 @@ keypairPicker context project model =
                         Just <| NoOp
                     }
             }
+        , keptOnUploadNotice context model
         ]
+
+
+{-| Confirms a key uploaded on the way here, since the upload page returns straight to this form.
+-}
+uploadedKeypairNotice : View.Types.Context -> Model -> Element.Element Msg
+uploadedKeypairNotice context model =
+    case model.uploadedKeypairName of
+        Just keypairName ->
+            Alert.alert [ Element.width (Element.maximum 600 Element.fill) ]
+                context.palette
+                { state = Alert.Success
+                , showIcon = True
+                , showContainer = True
+                , content =
+                    Element.paragraph []
+                        [ Element.text ("Uploaded " ++ context.localization.pkiPublicKeyForSsh ++ " ")
+                        , Text.strong keypairName
+                        , Element.text (" and chose it for this " ++ context.localization.virtualComputer ++ ".")
+                        ]
+                }
+
+        Nothing ->
+            Element.none
+
+
+{-| Uploading a key goes back to this form through its URL, which leaves out cloud-init user data, the
+workflow and writing credentials to the instance, so warn the user when they stand to lose them.
+-}
+keptOnUploadNotice : View.Types.Context -> Model -> Element.Element Msg
+keptOnUploadNotice context model =
+    let
+        lost =
+            List.filterMap identity
+                [ if model.userDataTemplate /= cloudInitUserDataTemplate then
+                    Just ("your changes to the " ++ context.localization.cloudInitData)
+
+                  else
+                    Nothing
+                , if model.includeWorkflow then
+                    Just "the workflow"
+
+                  else
+                    Nothing
+                , if model.injectOpenStackCredentials then
+                    Just ("writing " ++ Helpers.String.pluralize context.localization.credential ++ " to the " ++ context.localization.virtualComputer)
+
+                  else
+                    Nothing
+                ]
+    in
+    if List.isEmpty lost then
+        Element.none
+
+    else
+        warningMessage context.palette <|
+            "Uploading a new "
+                ++ context.localization.pkiPublicKeyForSsh
+                ++ " returns you to this form with everything kept except "
+                ++ Helpers.String.itemsListToString lost
+                ++ "."
 
 
 {-| The security group Create will use: the one chosen, or Exosphere's default when none is chosen or
