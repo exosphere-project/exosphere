@@ -49,6 +49,7 @@ import Types.SecurityGroupActions as SecurityGroupActions
 import Types.Server exposing (Server)
 import Types.SharedModel exposing (SharedModel)
 import Types.SharedMsg exposing (ProjectSpecificMsgConstructor(..), ServerSpecificMsgConstructor(..), SharedMsg(..))
+import Url
 import View.Types exposing (Context)
 
 
@@ -302,7 +303,8 @@ requestAssignFloatingIp project port_ floatingIpUuid =
         Put
         Nothing
         []
-        ( project.endpoints.neutron, [ "v2.0", "floatingips", floatingIpUuid ], [] )
+        -- The ID comes from server metadata, which can be written outside Exosphere, so keep it to one path segment.
+        ( project.endpoints.neutron, [ "v2.0", "floatingips", Url.percentEncode floatingIpUuid ], [] )
         (Http.jsonBody requestBody)
         (expectJsonWithErrorBody
             resultToMsg_
