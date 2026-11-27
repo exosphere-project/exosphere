@@ -192,14 +192,21 @@ formFieldsSuite =
                     Expect.equal
                         ( Just "f-big", DefaultFlavorSelection, Dict.singleton "flavor" "f-big" )
                         ( requested.requestedFlavorId, requested.selectedFlavor, Page.ServerCreate.formFields requested )
-            , test "that the form does not offer falls back to the default" <|
-                \_ ->
-                    let
-                        restricted =
-                            { untouchedForm | restrictFlavorIds = Just [ "f-big" ] }
-                                |> Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "flavor" "f-big")
-                    in
-                    Expect.equal ( Nothing, DefaultFlavorSelection ) ( restricted.requestedFlavorId, restricted.selectedFlavor )
+            , describe "under an instance type's flavor restriction"
+                (let
+                    restrictedTo flavorIds flavorId =
+                        { untouchedForm | restrictFlavorIds = Just flavorIds }
+                            |> Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "flavor" flavorId)
+                            |> (\model -> ( model.requestedFlavorId, model.selectedFlavor ))
+                 in
+                 [ test "is chosen when the restriction lists it" <|
+                    \_ -> Expect.equal ( Nothing, WithSelectedFlavor bigFlavor ) (restrictedTo [ "f-big" ] "f-big")
+                 , test "falls back to the default when the restriction leaves it out" <|
+                    \_ -> Expect.equal ( Nothing, DefaultFlavorSelection ) (restrictedTo [ "f-big" ] "f-small")
+                 , test "is chosen when the restriction lists every project flavor" <|
+                    \_ -> Expect.equal ( Nothing, WithSelectedFlavor smallFlavor ) (restrictedTo [ "f-small", "f-big" ] "f-small")
+                 ]
+                )
             , test "that no longer exists falls back to the default" <|
                 \_ ->
                     let

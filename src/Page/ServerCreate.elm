@@ -678,16 +678,10 @@ getAllowedFlavors model projectFlavors =
                 Nothing ->
                     projectFlavors
 
+                -- An instance type's flavor restriction lists the flavors the user may choose from
+                -- (docs/instance-types.md), as the flavor picker shows them.
                 Just restrictedFlavorIds ->
-                    List.filterMap
-                        (\flavor ->
-                            if List.member flavor.id restrictedFlavorIds then
-                                Nothing
-
-                            else
-                                Just flavor
-                        )
-                        projectFlavors
+                    List.filter (\flavor -> List.member flavor.id restrictedFlavorIds) projectFlavors
     in
     GetterSetters.sortedFlavors allowedFlavors
 
