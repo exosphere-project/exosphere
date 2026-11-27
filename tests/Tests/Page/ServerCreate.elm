@@ -275,6 +275,33 @@ formFieldsSuite =
                         )
              ]
             )
+        , describe "an existing floating IP from a link"
+            (let
+                fromLink value =
+                    Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "floatingip" value) untouchedForm
+
+                ipsArrive offeredUuids model =
+                    let
+                        checked =
+                            Page.ServerCreate.withOfferedFloatingIp offeredUuids model
+                    in
+                    ( checked.floatingIpCreationOption, Page.ServerCreate.formFields checked )
+             in
+             [ test "stays chosen and in the URL when the form offers it" <|
+                \_ ->
+                    Expect.equal
+                        ( UseFloatingIp (UseExistingFloatingIp "ip-1") Unknown, Dict.singleton "floatingip" "ip-1" )
+                        (fromLink "ip-1" |> ipsArrive [ "ip-1" ] |> Tuple.mapSecond (Dict.remove "advanced"))
+             , test "falls back to the default, out of the URL, when the form does not offer it" <|
+                \_ ->
+                    Expect.equal ( Automatic, Dict.empty )
+                        (fromLink "ip-theirs" |> ipsArrive [ "ip-1" ] |> Tuple.mapSecond (Dict.remove "advanced"))
+             , test "leaves a choice of a new floating IP alone" <|
+                \_ ->
+                    Expect.equal (UseFloatingIp CreateNewFloatingIp Unknown)
+                        (fromLink "new" |> ipsArrive [] |> Tuple.first)
+             ]
+            )
         , describe "a value the form cannot use leaves the field as it was"
             (List.map
                 (\( key, value ) ->

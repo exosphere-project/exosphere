@@ -2701,6 +2701,7 @@ processProjectSpecificMsg outerModel project msg =
             Rest.Neutron.receiveFloatingIps sharedModel project ips
                 |> mapToOuterMsg
                 |> mapToOuterModel outerModel
+                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFloatingIps))
 
         ReceivePorts errorContext result ->
             case result of

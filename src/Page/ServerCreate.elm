@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (KeypairCheck(..), Model, Msg(..), applyFormFields, formFields, init, keypairCheck, routeParams, routeParamsWithKeypair, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults)
+module Page.ServerCreate exposing (KeypairCheck(..), Model, Msg(..), applyFormFields, formFields, init, keypairCheck, routeParams, routeParamsWithKeypair, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withOfferedFloatingIp)
 
 import Dict exposing (Dict)
 import Element
@@ -89,6 +89,7 @@ type Msg
     | GotShowAdvancedOptions Bool
     | GotKeypairName (Maybe String)
     | GotKeypairs
+    | GotFloatingIps
     | GotSecurityGroups (List OSTypes.SecurityGroup)
     | GotSecurityGroupUuid (Maybe OSTypes.SecurityGroupUuid)
     | GotDeployGuacamole (Maybe Bool)
@@ -124,12 +125,20 @@ init context project params =
 
                 _ ->
                     model
+
+        withLoadedFloatingIps model =
+            if RDPP.gotData project.floatingIps then
+                withOfferedFloatingIp (offeredFloatingIpUuids project) model
+
+            else
+                model
     in
     initialForm context project params
         |> withFormDefaults
         |> applyFormFields (RDPP.toMaybe project.flavors) params.formFields
         |> withLoadedSecurityGroups
         |> withLoadedKeypairs
+        |> withLoadedFloatingIps
 
 
 initialForm : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
@@ -333,6 +342,37 @@ withProjectSecurityGroups context project securityGroups =
     withDefaultSecurityGroup
         (defaults |> List.head |> Maybe.map .uuid)
         (List.map .uuid (defaults ++ List.filter (securityGroupTaggedAs securityGroupExoTags.preset) securityGroups))
+
+
+{-| The project's floating IPs the form offers to reuse: those not assigned to anything.
+-}
+unassignedFloatingIps : Project -> List OSTypes.FloatingIp
+unassignedFloatingIps project =
+    project.floatingIps
+        |> RDPP.withDefault []
+        |> List.filter (\ip -> ip.portUuid == Nothing)
+
+
+offeredFloatingIpUuids : Project -> List OSTypes.IpAddressUuid
+offeredFloatingIpUuids project =
+    unassignedFloatingIps project |> List.map .uuid
+
+
+{-| Keep an existing floating IP the form holds only if the form offers it. Any other, such as one in a link
+from another project, falls back to the default rather than failing to attach after the instance is created.
+-}
+withOfferedFloatingIp : List OSTypes.IpAddressUuid -> Model -> Model
+withOfferedFloatingIp offeredUuids model =
+    case model.floatingIpCreationOption of
+        UseFloatingIp (UseExistingFloatingIp ipUuid) _ ->
+            if List.member ipUuid offeredUuids then
+                model
+
+            else
+                { model | floatingIpCreationOption = Automatic }
+
+        _ ->
+            model
 
 
 type alias FormFieldCodec =
@@ -753,9 +793,15 @@ updateForm msg { viewContext } project model =
             ( enforceQuotaCompliance viewContext project { model | count = count }, Cmd.none, SharedMsg.NoOp )
 
         GotCreateServerButtonPressed netUuid flavorId ->
-            ( { model | createServerAttempted = True }
+            let
+                -- An existing floating IP from a link is checked as the project's floating IPs arrive, so one
+                -- still unchecked when Create is pressed is treated as one the project does not offer.
+                checkedModel =
+                    withOfferedFloatingIp (offeredFloatingIpUuids project) { model | createServerAttempted = True }
+            in
+            ( checkedModel
             , Cmd.none
-            , SharedMsg.ProjectMsg (GetterSetters.projectIdentifier project) (SharedMsg.RequestCreateServer model netUuid flavorId)
+            , SharedMsg.ProjectMsg (GetterSetters.projectIdentifier project) (SharedMsg.RequestCreateServer checkedModel netUuid flavorId)
             )
 
         GotFlavorId flavorId ->
@@ -831,6 +877,14 @@ updateForm msg { viewContext } project model =
 
         GotInstallOperatingSystemUpdates installUpdates ->
             ( { model | installOperatingSystemUpdates = installUpdates }, Cmd.none, SharedMsg.NoOp )
+
+        GotFloatingIps ->
+            -- Any project's floating IPs arriving sends this, so this project's may not have loaded yet.
+            if RDPP.gotData project.floatingIps then
+                ( withOfferedFloatingIp (offeredFloatingIpUuids project) model, Cmd.none, SharedMsg.NoOp )
+
+            else
+                ( model, Cmd.none, SharedMsg.NoOp )
 
         GotFloatingIpCreationOption floatingIpOption ->
             ( { model | floatingIpCreationOption = floatingIpOption }, Cmd.none, SharedMsg.NoOp )
@@ -2487,9 +2541,7 @@ floatingIpPicker context project model =
                 UseFloatingIp reuseOption _ ->
                     let
                         unassignedFloatingIpOptions =
-                            project.floatingIps
-                                |> RDPP.withDefault []
-                                |> List.filter (\ip -> ip.portUuid == Nothing)
+                            unassignedFloatingIps project
                                 |> List.map
                                     (\ip ->
                                         Input.option
