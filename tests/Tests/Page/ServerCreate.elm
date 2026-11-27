@@ -1,13 +1,15 @@
-module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairUploadConfirmationSuite, ownUrlSuite)
+module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, ownUrlSuite)
 
 import Dict
 import Expect
+import Helpers.RemoteDataPlusPlus as RDPP
 import OpenStack.Types as OSTypes
 import Page.ServerCreate
 import Route
 import State.Navigation exposing (Navigation(..))
 import Style.Widgets.NumericTextInput.Types exposing (NumericTextInput(..))
 import Test exposing (Test, describe, test)
+import Time
 import Types.HelperTypes exposing (FloatingIpAssignmentStatus(..), FloatingIpOption(..), FloatingIpReuseOption(..), SelectedFlavor(..))
 import Types.View exposing (ProjectViewConstructor(..), ViewState(..))
 import Url
@@ -376,4 +378,30 @@ keypairUploadConfirmationSuite =
             \_ ->
                 Expect.equal (Page.ServerCreate.routeParams untouchedForm)
                     (Page.ServerCreate.routeParams { untouchedForm | uploadedKeypairName = Just "new-key" })
+        ]
+
+
+keypairCheckSuite : Test
+keypairCheckSuite =
+    let
+        keypair name =
+            { name = name, publicKey = "ssh-ed25519 AAAA", fingerprint = "SHA256:x" }
+
+        error =
+            Just ( "Service unavailable", Time.millisToPosix 0 )
+
+        loaded =
+            RDPP.setData (RDPP.DoHave [ keypair "my-key" ] (Time.millisToPosix 0)) RDPP.empty
+    in
+    describe "whether Create can use the form's SSH key"
+        [ test "a key waits before the user's keys arrive" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairAwaitingKeys (Page.ServerCreate.keypairCheck RDPP.empty (Just "their-key"))
+        , test "a key waits while the user's keys load" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairAwaitingKeys (Page.ServerCreate.keypairCheck (RDPP.setLoading RDPP.empty) (Just "their-key"))
+        , test "a key stays ready when a later request for keys the form already has fails" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck (RDPP.setNotLoading error loaded) (Just "my-key"))
+        , test "no key needs no check" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck RDPP.empty Nothing)
+        , test "a key is ready once the user's keys load" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck loaded (Just "my-key"))
         ]

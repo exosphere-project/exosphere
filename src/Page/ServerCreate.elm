@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, routeParamsWithKeypair, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults)
+module Page.ServerCreate exposing (KeypairCheck(..), Model, Msg(..), applyFormFields, formFields, init, keypairCheck, routeParams, routeParamsWithKeypair, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults)
 
 import Dict exposing (Dict)
 import Element
@@ -566,6 +566,27 @@ withDefaultKeypair defaultKeypairName keypairNames model =
         { withDefault | keypairName = defaultKeypairName, keypairChosen = False }
 
 
+{-| Whether Create can use the key the form holds. Only a link can choose a key before the user's keys
+load, and Create waits for them so that a key the user lacks falls back to the default first: Nova looks
+a server's `key_name` up among the calling user's keys, and rejects one the user lacks with a 400
+`"Invalid key_name provided."` (`objects.KeyPair.get_by_name(context, context.user_id, key_name)` in
+nova/compute/api.py, mapped to that error in nova/api/openstack/compute/servers.py), so an unchecked
+key would fail only at Create.
+-}
+type KeypairCheck
+    = KeypairReady
+    | KeypairAwaitingKeys
+
+
+keypairCheck : RDPP.RemoteDataPlusPlus error (List OSTypes.Keypair) -> Maybe OSTypes.KeypairName -> KeypairCheck
+keypairCheck keypairs keypairName =
+    if keypairName == Nothing || RDPP.gotData keypairs then
+        KeypairReady
+
+    else
+        KeypairAwaitingKeys
+
+
 withProjectKeypairs : Project -> Model -> Model
 withProjectKeypairs project =
     withDefaultKeypair (initialKeypairName project) (project.keypairs |> RDPP.withDefault [] |> List.map .name)
@@ -1117,7 +1138,7 @@ view context project currentTime model =
                 invalidInputs =
                     invalidVolSizeTextInput
                         || invalidWorkflowTextInput
-                        || keypairAwaitingKeys
+                        || (keypairCheckResult /= KeypairReady)
                         || selectedFlavorExceedsLimits
                         || countExceedsLimits
                         || not hasAvailableResources
@@ -1227,7 +1248,7 @@ view context project currentTime model =
                         invalidMessage context.palette <|
                             FlavorLimits.invalidSelectionMessage context.localization
 
-                    else if keypairAwaitingKeys then
+                    else if keypairCheckResult == KeypairAwaitingKeys then
                         Text.body <|
                             String.join " "
                                 [ "Loading your"
@@ -1277,15 +1298,15 @@ view context project currentTime model =
                 hasAnyKeypairs =
                     project.keypairs |> RDPP.withDefault [] |> List.isEmpty |> not
 
-                -- Only a link can choose a key before the user's keys load. Create waits for them, so the
-                -- key is shown, and one the user lacks falls back to the default, before it can be used.
-                keypairAwaitingKeys : Bool
-                keypairAwaitingKeys =
-                    model.keypairName /= Nothing && RDPP.toMaybe project.keypairs == Nothing
+                keypairCheckResult : KeypairCheck
+                keypairCheckResult =
+                    keypairCheck project.keypairs model.keypairName
 
+                -- Keep the picker outside Advanced Options while Create waits on a link's key, so the
+                -- user sees the key it waits on once the keys load.
                 keypairPickerUpFront : Bool
                 keypairPickerUpFront =
-                    hasAnyKeypairs || keypairAwaitingKeys
+                    hasAnyKeypairs || keypairCheckResult /= KeypairReady
 
                 maybeOperatingSystem =
                     maybeImage |> Maybe.andThen detectImageOperatingSystem
