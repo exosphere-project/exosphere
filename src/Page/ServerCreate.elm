@@ -40,8 +40,8 @@ import Style.Widgets.Button as Button
 import Style.Widgets.CopyableText exposing (copyableTextAccessory)
 import Style.Widgets.Icon as Icon exposing (featherIcon)
 import Style.Widgets.Link as Link
-import Style.Widgets.NumericTextInput.NumericTextInput exposing (numericTextInput)
-import Style.Widgets.NumericTextInput.Types exposing (NumericTextInput(..))
+import Style.Widgets.NumericTextInput.NumericTextInput as NumericTextInput exposing (numericTextInput)
+import Style.Widgets.NumericTextInput.Types exposing (NumericTextInput(..), NumericTextInputParams)
 import Style.Widgets.Select
 import Style.Widgets.Spacer exposing (spacer)
 import Style.Widgets.Spinner as Spinner
@@ -418,18 +418,12 @@ formFieldCodecs =
                         )
       , decode =
             \_ value model ->
+                -- Read the size as the box reads a typed one, so an empty value blocks Create rather than
+                -- creating no volume. The volume quota is unknown here, so a size over it reads as valid,
+                -- but it still blocks Create: it leaves the quota room for no instances.
                 { model
                     | volSizeTextInput =
-                        Just
-                            (case String.toInt value of
-                                Just size ->
-                                    ValidNumericTextInput size
-
-                                Nothing ->
-                                    -- The disk size box is required, so it reads an empty value as invalid,
-                                    -- blocking Create, rather than as blank, which creates no volume.
-                                    InvalidNumericTextInput value
-                            )
+                        Just (NumericTextInput.validate (rootDiskSizeInputParams Nothing Nothing) value |> Tuple.first)
                 }
       }
     , { key = "network"
@@ -998,7 +992,7 @@ capacitiesFor context project model flavor computeQuota volumeQuota =
         , projectUsages = RDPP.toMaybe project.projectUsages
         , volumeBackedGb =
             model.volSizeTextInput
-                |> Maybe.andThen Style.Widgets.NumericTextInput.NumericTextInput.toMaybe
+                |> Maybe.andThen NumericTextInput.toMaybe
         , volumeQuota = volumeQuota
         }
 
@@ -1581,6 +1575,18 @@ view context project currentTime model =
         ]
 
 
+{-| The root disk size box, given the most GB the volume quota leaves and the size to suggest.
+-}
+rootDiskSizeInputParams : Maybe Int -> Maybe Int -> NumericTextInputParams
+rootDiskSizeInputParams maxVal defaultVal =
+    { labelText = "Root disk size (GB)"
+    , minVal = Just 2
+    , maxVal = maxVal
+    , defaultVal = defaultVal
+    , required = True
+    }
+
+
 volBackedPrompt : Project -> View.Types.Context -> Model -> OSTypes.VolumeQuota -> OSTypes.Flavor -> Element.Element Msg
 volBackedPrompt project context model volumeQuota flavor =
     let
@@ -1690,18 +1696,15 @@ volBackedPrompt project context model volumeQuota flavor =
             Just volSizeTextInput ->
                 let
                     defaultVolNumericInputParams =
-                        { labelText = "Root disk size (GB)"
-                        , minVal = Just 2
-                        , maxVal =
-                            case volumeSizeGbAvail of
+                        rootDiskSizeInputParams
+                            (case volumeSizeGbAvail of
                                 OSTypes.Limit l ->
                                     Just l
 
                                 OSTypes.Unlimited ->
                                     Nothing
-                        , defaultVal = Just defaultVolSizeGB
-                        , required = True
-                        }
+                            )
+                            (Just defaultVolSizeGB)
                 in
                 Element.row [ Element.spacing spacer.px8 ]
                     [ numericTextInput
@@ -2999,7 +3002,7 @@ compareDiskSize project model =
                             Nothing
 
                 Just volSize ->
-                    Style.Widgets.NumericTextInput.NumericTextInput.toMaybe volSize
+                    NumericTextInput.toMaybe volSize
 
         isDiskSizeEnough : Int -> Int -> Helpers.ValidationResult.ValidationResult Int
         isDiskSizeEnough disk imageMin =

@@ -215,10 +215,19 @@ formFieldsSuite =
                     in
                     Expect.equal ( Nothing, DefaultFlavorSelection ) ( unknown.requestedFlavorId, unknown.selectedFlavor )
             ]
-        , test "a volume with no size reads as the emptied box that blocks Create, not as no volume" <|
-            \_ ->
-                Expect.equal (Just (InvalidNumericTextInput ""))
-                    (Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "volume" "") untouchedForm).volSizeTextInput
+        , describe "a volume size from a link is read as the box reads a typed one"
+            (List.map
+                (\( description, value, expected ) ->
+                    test description <|
+                        \_ ->
+                            Expect.equal (Just expected)
+                                (Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "volume" value) untouchedForm).volSizeTextInput
+                )
+                [ ( "no size blocks Create, rather than creating no volume", "", InvalidNumericTextInput "" )
+                , ( "a size below the 2 GB minimum blocks Create", "1", InvalidNumericTextInput "1" )
+                , ( "the minimum is valid", "2", ValidNumericTextInput 2 )
+                ]
+            )
         , describe "a link that changes a field under Advanced Options opens them"
             (List.map
                 (\( key, value ) ->
