@@ -576,6 +576,9 @@ key would fail only at Create.
 type KeypairCheck
     = KeypairReady
     | KeypairAwaitingKeys
+      -- The keys failed to load, so the key cannot be checked until the page asks for them again, which
+      -- it does only when opened. Create stays blocked until the user chooses no key instead.
+    | KeypairUncheckable
 
 
 keypairCheck : RDPP.RemoteDataPlusPlus error (List OSTypes.Keypair) -> Maybe OSTypes.KeypairName -> KeypairCheck
@@ -583,8 +586,29 @@ keypairCheck keypairs keypairName =
     if keypairName == Nothing || RDPP.gotData keypairs then
         KeypairReady
 
+    else if keypairsFailedToLoad keypairs then
+        KeypairUncheckable
+
     else
         KeypairAwaitingKeys
+
+
+keypairsFailedToLoad : RDPP.RemoteDataPlusPlus error (List OSTypes.Keypair) -> Bool
+keypairsFailedToLoad keypairs =
+    case ( keypairs.data, keypairs.refreshStatus ) of
+        ( RDPP.DontHave, RDPP.NotLoading (Just _) ) ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether the key picker offers its choices despite the user's keys failing to load: once a link or the
+user has chosen a key setting, so that None stays on offer as the way past a key Create cannot check.
+-}
+keypairChoiceWithoutKeys : Project -> Model -> Bool
+keypairChoiceWithoutKeys project model =
+    model.keypairChosen && keypairsFailedToLoad project.keypairs
 
 
 withProjectKeypairs : Project -> Model -> Model
@@ -1256,6 +1280,14 @@ view context project currentTime model =
                                 , "to check the one this link chose"
                                 ]
 
+                    else if keypairCheckResult == KeypairUncheckable then
+                        warningMessage context.palette <|
+                            String.join " "
+                                [ "Could not load your"
+                                , Helpers.String.pluralize context.localization.pkiPublicKeyForSsh
+                                , "to check the one this link chose. Choose None to create without one, or reload the page to try again."
+                                ]
+
                     else
                         case maybeInvalidFormFields of
                             Nothing ->
@@ -1302,11 +1334,11 @@ view context project currentTime model =
                 keypairCheckResult =
                     keypairCheck project.keypairs model.keypairName
 
-                -- Keep the picker outside Advanced Options while Create waits on a link's key, so the
-                -- user sees the key it waits on once the keys load.
+                -- Keep the picker outside Advanced Options while Create waits on a link's key, and after keys that
+                -- failed to load, so None, the way past them, stays in view once chosen.
                 keypairPickerUpFront : Bool
                 keypairPickerUpFront =
-                    hasAnyKeypairs || keypairCheckResult /= KeypairReady
+                    hasAnyKeypairs || keypairCheckResult /= KeypairReady || keypairChoiceWithoutKeys project model
 
                 maybeOperatingSystem =
                     maybeImage |> Maybe.andThen detectImageOperatingSystem
@@ -2518,8 +2550,8 @@ floatingIpPicker context project model =
 keypairPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 keypairPicker context project model =
     let
-        keypairAsOption keypair =
-            Input.option (Just keypair.name) (Element.text keypair.name)
+        keypairNameAsOption keypairName =
+            Input.option (Just keypairName) (Element.text keypairName)
 
         noneOption =
             Input.option Nothing (Element.text "None")
@@ -2550,21 +2582,34 @@ keypairPicker context project model =
                     ]
 
             else
-                Input.radio [ Element.spacing spacer.px4 ]
-                    { label = Input.labelHidden promptText
-                    , onChange = \keypairName -> GotKeypairName <| keypairName
-                    , options = noneOption :: List.map keypairAsOption keypairs
-                    , selected = Just model.keypairName
-                    }
+                keypairNamesRadio (List.map .name keypairs)
+
+        keypairNamesRadio keypairNames =
+            Input.radio [ Element.spacing spacer.px4 ]
+                { label = Input.labelHidden promptText
+                , onChange = \keypairName -> GotKeypairName <| keypairName
+                , options = noneOption :: List.map keypairNameAsOption keypairNames
+                , selected = Just model.keypairName
+                }
+
+        renderedKeypairs =
+            VH.renderRDPP
+                context
+                project.keypairs
+                (Helpers.String.pluralize context.localization.pkiPublicKeyForSsh)
+                renderKeypairs
     in
     Element.column
         [ Element.spacing spacer.px12 ]
         [ Text.strong promptText
-        , VH.renderRDPP
-            context
-            project.keypairs
-            (Helpers.String.pluralize context.localization.pkiPublicKeyForSsh)
-            renderKeypairs
+        , if keypairChoiceWithoutKeys project model then
+            Element.column [ Element.spacing spacer.px12 ]
+                [ renderedKeypairs
+                , keypairNamesRadio (model.keypairName |> Maybe.map List.singleton |> Maybe.withDefault [])
+                ]
+
+          else
+            renderedKeypairs
         , let
             text =
                 String.concat [ "Upload a new ", context.localization.pkiPublicKeyForSsh ]

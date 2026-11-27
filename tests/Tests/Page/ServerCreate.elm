@@ -390,6 +390,9 @@ keypairCheckSuite =
         error =
             Just ( "Service unavailable", Time.millisToPosix 0 )
 
+        failed =
+            RDPP.setNotLoading error RDPP.empty
+
         loaded =
             RDPP.setData (RDPP.DoHave [ keypair "my-key" ] (Time.millisToPosix 0)) RDPP.empty
     in
@@ -400,8 +403,10 @@ keypairCheckSuite =
             \_ -> Expect.equal Page.ServerCreate.KeypairAwaitingKeys (Page.ServerCreate.keypairCheck (RDPP.setLoading RDPP.empty) (Just "their-key"))
         , test "a key stays ready when a later request for keys the form already has fails" <|
             \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck (RDPP.setNotLoading error loaded) (Just "my-key"))
-        , test "no key needs no check" <|
-            \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck RDPP.empty Nothing)
+        , test "a key cannot be checked once the user's keys fail to load" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairUncheckable (Page.ServerCreate.keypairCheck failed (Just "their-key"))
+        , test "no key needs no check, so choosing None gets past keys that failed to load" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck failed Nothing)
         , test "a key is ready once the user's keys load" <|
             \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck loaded (Just "my-key"))
         ]
