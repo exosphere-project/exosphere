@@ -445,7 +445,10 @@ routeToViewStateModelCmd sharedModel route =
                             let
                                 cmd : Cmd SharedMsg
                                 cmd =
-                                    Rest.Nova.requestKeypairs project
+                                    Cmd.batch
+                                        [ Rest.Nova.requestKeypairs project
+                                        , Ports.instantiateClipboardJs ()
+                                        ]
 
                                 ( newSharedModel, newCmd ) =
                                     ( sharedModel, cmd )
