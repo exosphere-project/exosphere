@@ -209,6 +209,49 @@ keypairFormFieldKey =
     "keypair"
 
 
+{-| What a link to the form doesn't pass on. These never go in the form's URL, since a link would set
+them out of sight: cloud-init & the workflow run on the instance, & credentials are written to it.
+-}
+type LeftOutOfLink
+    = UserDataChanges
+    | Workflow
+    | CredentialInjection
+
+
+notInUrl : Model -> List LeftOutOfLink
+notInUrl model =
+    List.filterMap identity
+        [ if model.userDataTemplate /= cloudInitUserDataTemplate then
+            Just UserDataChanges
+
+          else
+            Nothing
+        , if model.includeWorkflow then
+            Just Workflow
+
+          else
+            Nothing
+        , if model.injectOpenStackCredentials then
+            Just CredentialInjection
+
+          else
+            Nothing
+        ]
+
+
+describeLeftOut : HelperTypes.Localization -> LeftOutOfLink -> String
+describeLeftOut localization leftOut =
+    case leftOut of
+        UserDataChanges ->
+            "your changes to the " ++ localization.cloudInitData
+
+        Workflow ->
+            "the workflow"
+
+        CredentialInjection ->
+            "writing " ++ Helpers.String.pluralize localization.credential ++ " to the " ++ localization.virtualComputer
+
+
 {-| The fields that differ from the form as it first opened, as the page URL carries them. A field
 emptied where it first held a value is written as an empty value.
 -}
@@ -2713,23 +2756,7 @@ keptOnUploadNotice : View.Types.Context -> Model -> Element.Element Msg
 keptOnUploadNotice context model =
     let
         lost =
-            List.filterMap identity
-                [ if model.userDataTemplate /= cloudInitUserDataTemplate then
-                    Just ("your changes to the " ++ context.localization.cloudInitData)
-
-                  else
-                    Nothing
-                , if model.includeWorkflow then
-                    Just "the workflow"
-
-                  else
-                    Nothing
-                , if model.injectOpenStackCredentials then
-                    Just ("writing " ++ Helpers.String.pluralize context.localization.credential ++ " to the " ++ context.localization.virtualComputer)
-
-                  else
-                    Nothing
-                ]
+            notInUrl model |> List.map (describeLeftOut context.localization)
     in
     if List.isEmpty lost then
         Element.none
