@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (KeypairCheck(..), Model, Msg(..), applyFormFields, formFields, init, keypairCheck, routeParams, routeParamsWithKeypair, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withOfferedFloatingIp)
+module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp)
 
 import Dict exposing (Dict)
 import Element
@@ -7,6 +7,7 @@ import Element.Border as Border
 import Element.Events as Events
 import Element.Font as Font
 import Element.Input as Input
+import Element.Region as Region
 import FeatherIcons as Icons
 import FormatNumber
 import FormatNumber.Locales exposing (Decimals(..))
@@ -29,6 +30,7 @@ import OpenStack.ServerNameValidator exposing (serverNameValidator)
 import OpenStack.Types as OSTypes exposing (securityGroupExoTags, securityGroupTaggedAs)
 import Page.QuotaUsage
 import Page.SecurityGroupRulesTable as SecurityGroupRulesTable
+import Ports
 import Process
 import Rest.Naming
 import Route
@@ -48,7 +50,7 @@ import Style.Widgets.Spinner as Spinner
 import Style.Widgets.Tag as Tag
 import Style.Widgets.Text as Text exposing (TextVariant(..))
 import Style.Widgets.ToggleTip
-import Style.Widgets.Validation exposing (FormErrorLevel(..), invalidMessage, warningMessage)
+import Style.Widgets.Validation exposing (FormErrorLevel(..), invalidMessage, validMessage, warningMessage)
 import Task
 import Time
 import Types.Error exposing (HttpErrorWithBody)
@@ -103,6 +105,8 @@ type Msg
     | GotWorkflowInputLoseFocus
     | GotInjectOpenStackCredentials Bool
     | GotUrlWriteDue Int
+    | GotCopyLinkPressed
+    | GotLinkCopy HelperTypes.LinkCopy
     | SharedMsg SharedMsg.SharedMsg
     | NoOp
 
@@ -183,6 +187,7 @@ initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGua
     , requestedFlavorId = Nothing
     , defaultFormFields = Dict.empty
     , urlWrite = 0
+    , linkCopy = Nothing
     }
 
 
@@ -209,13 +214,53 @@ keypairFormFieldKey =
     "keypair"
 
 
-{-| What a link to the form doesn't pass on. These never go in the form's URL, since a link would set
-them out of sight: cloud-init & the workflow run on the instance, & credentials are written to it.
+floatingIpFormFieldKey : String
+floatingIpFormFieldKey =
+    "floatingip"
+
+
+{-| The form as a link for other people to open: `routeParams` without the user's own SSH key or a
+specific floating IP. Nova looks a key up by name among the calling user's own keys, so another person
+lacks it or has a different key by that name; the Compute API reference says so under Rebuild Server's
+`key_name`: "Keys are owned by users", so a key is looked up "by the user calling". A floating IP holds
+a single `port_id` (Networking API reference, Floating IPs), so it attaches to one instance only, and
+everyone creating at once from a link naming it would contend for it. Choosing no key, and the other
+floating IP options, pass on unchanged. The page's own URL keeps both, so it can differ from this link.
+
+  - <https://docs.openstack.org/api-ref/compute/#rebuild-server-rebuild-action>
+  - <https://docs.openstack.org/api-ref/network/v2/#floating-ips-floatingips>
+
+-}
+shareParams : Model -> Route.ServerCreateParams
+shareParams model =
+    let
+        params =
+            routeParams model
+
+        notShared =
+            List.filterMap identity
+                [ model.keypairName |> Maybe.map (\_ -> keypairFormFieldKey)
+                , case model.floatingIpCreationOption of
+                    UseFloatingIp (UseExistingFloatingIp _) _ ->
+                        Just floatingIpFormFieldKey
+
+                    _ ->
+                        Nothing
+                ]
+    in
+    { params | formFields = List.foldl Dict.remove params.formFields notShared }
+
+
+{-| What a link to the form doesn't pass on. The first three never go in the form's URL, since a link
+would set them out of sight: cloud-init & the workflow run on the instance, & credentials are written
+to it. The last two are the user's own choices that `shareParams` leaves out.
 -}
 type LeftOutOfLink
     = UserDataChanges
     | Workflow
     | CredentialInjection
+    | OwnKeypair
+    | ChosenFloatingIp
 
 
 notInUrl : Model -> List LeftOutOfLink
@@ -239,6 +284,29 @@ notInUrl model =
         ]
 
 
+sharedLinkLeavesOut : Model -> List LeftOutOfLink
+sharedLinkLeavesOut model =
+    let
+        inUrl =
+            (routeParams model).formFields
+
+        shared =
+            (shareParams model).formFields
+
+        droppedFromShare key leftOut =
+            if Dict.member key inUrl && not (Dict.member key shared) then
+                Just leftOut
+
+            else
+                Nothing
+    in
+    notInUrl model
+        ++ List.filterMap identity
+            [ droppedFromShare keypairFormFieldKey OwnKeypair
+            , droppedFromShare floatingIpFormFieldKey ChosenFloatingIp
+            ]
+
+
 describeLeftOut : HelperTypes.Localization -> LeftOutOfLink -> String
 describeLeftOut localization leftOut =
     case leftOut of
@@ -250,6 +318,44 @@ describeLeftOut localization leftOut =
 
         CredentialInjection ->
             "writing " ++ Helpers.String.pluralize localization.credential ++ " to the " ++ localization.virtualComputer
+
+        OwnKeypair ->
+            "your " ++ localization.pkiPublicKeyForSsh
+
+        ChosenFloatingIp ->
+            "the " ++ localization.floatingIpAddress ++ " you chose"
+
+
+{-| Keep a Copy form link outcome only if the form still makes the link it copied, so a result that
+arrives after an edit, or after a later copy, never confirms a link the form no longer makes.
+-}
+withLinkCopy : String -> HelperTypes.LinkCopy -> Model -> Model
+withLinkCopy currentLink linkCopy model =
+    if linkCopy.requested == currentLink then
+        { model | linkCopy = Just linkCopy }
+
+    else
+        model
+
+
+{-| Forget the last Copy form link outcome once an edit changes the link, so undoing the edit doesn't
+bring back a note about a clipboard that may since have changed. Edits that leave the link alone keep
+it, and the note's description of what the link leaves out follows them.
+-}
+forgetChangedLinkCopy : Model -> Model -> Model
+forgetChangedLinkCopy before after =
+    if shareParams after == shareParams before then
+        after
+
+    else
+        { after | linkCopy = Nothing }
+
+
+shareLink : View.Types.Context -> Project -> Model -> String
+shareLink context project model =
+    Route.toAbsoluteUrl context.baseUrl
+        context.urlPathPrefix
+        (Route.ProjectRoute (GetterSetters.projectIdentifier project) (Route.ServerCreate (shareParams model)))
 
 
 {-| The fields that differ from the form as it first opened, as the page URL carries them. A field
@@ -513,7 +619,7 @@ formFieldCodecs =
       , encode = .networkUuid
       , decode = \_ value model -> { model | networkUuid = nonEmpty value }
       }
-    , { key = "floatingip"
+    , { key = floatingIpFormFieldKey
       , encode =
             \model ->
                 Just
@@ -780,8 +886,11 @@ update msg sharedModel project model =
 
         _ ->
             let
-                ( newModel, cmd, sharedMsg ) =
+                ( formModel, cmd, sharedMsg ) =
                     updateForm msg sharedModel project model
+
+                newModel =
+                    forgetChangedLinkCopy model formModel
             in
             if routeParams newModel == routeParams model then
                 ( newModel, cmd, sharedMsg )
@@ -1012,6 +1121,14 @@ updateForm msg { viewContext } project model =
         GotUrlWriteDue _ ->
             -- Handled by `update`, which owns the page URL.
             ( model, Cmd.none, SharedMsg.NoOp )
+
+        GotCopyLinkPressed ->
+            -- Forgetting the last outcome lets the note appear afresh, so a repeat copy can be announced
+            -- again; when the result lands in the same animation frame, Elm draws no change at all.
+            ( { model | linkCopy = Nothing }, Ports.copyLink (shareLink viewContext project model), SharedMsg.NoOp )
+
+        GotLinkCopy linkCopy ->
+            ( withLinkCopy (shareLink viewContext project model) linkCopy model, Cmd.none, SharedMsg.NoOp )
 
         NoOp ->
             ( model, Cmd.none, SharedMsg.NoOp )
@@ -1584,8 +1701,35 @@ view context project currentTime model =
                 , Element.width Element.fill
                 ]
                 [ Element.el [ Element.width Element.fill ] invalidFormHintView
+                , if model.createServerAttempted then
+                    Element.none
+
+                  else
+                    Element.el [ Element.alignRight ] <|
+                        Button.default context.palette
+                            { text = "Copy form link"
+                            , onPress = Just GotCopyLinkPressed
+                            }
                 , Element.el [ Element.alignRight ] createButton
                 ]
+            , Element.column [ Element.spacing spacer.px8, Element.width Element.fill ] <|
+                -- Assistive technologies announce only changes to a live region they already know of, so
+                -- it stays in place while empty (MDN, ARIA live regions: "Establish the live region before
+                -- updating its content"). The link for copying by hand sits outside it, so a screen
+                -- reader announces the outcome without reading out the whole link.
+                Element.el [ Region.announce, Element.width Element.fill ]
+                    (model.linkCopy |> Maybe.map (linkCopyNote context model) |> Maybe.withDefault Element.none)
+                    :: (case model.linkCopy of
+                            Just linkCopy ->
+                                if linkCopy.copied then
+                                    []
+
+                                else
+                                    [ linkToCopyByHand context linkCopy ]
+
+                            Nothing ->
+                                []
+                       )
             ]
 
         loading message =
@@ -2747,6 +2891,86 @@ uploadedKeypairNotice context model =
 
         Nothing ->
             Element.none
+
+
+{-| The outcome of Copy form link.
+-}
+linkCopyNote : View.Types.Context -> Model -> HelperTypes.LinkCopy -> Element.Element Msg
+linkCopyNote context model linkCopy =
+    if linkCopy.copied then
+        validMessage context.palette (linkCopyMessage context.localization model linkCopy)
+
+    else
+        warningMessage context.palette (linkCopyMessage context.localization model linkCopy)
+
+
+{-| Explains what the link does even when the copy failed, since the user shares the link they copy
+by hand all the same.
+-}
+linkCopyMessage : HelperTypes.Localization -> Model -> HelperTypes.LinkCopy -> String
+linkCopyMessage localization model linkCopy =
+    String.join " " <|
+        List.filterMap identity
+            [ if linkCopy.copied then
+                Just "Link copied."
+
+              else
+                Just "Couldn't copy the link. Copy it from the box below."
+            , Just
+                ("Anyone already logged in to this "
+                    ++ localization.unitOfTenancy
+                    ++ " can use it to open this form with your current choices filled in."
+                )
+            , case sharedLinkLeavesOut model of
+                [] ->
+                    Nothing
+
+                leftOut ->
+                    Just
+                        ("It leaves out "
+                            ++ Helpers.String.itemsListToString (List.map (describeLeftOut localization) leftOut)
+                            ++ ", so those start at their defaults."
+                        )
+            , Just
+                (if model.count > 1 then
+                    "Each person who uses it creates "
+                        ++ String.fromInt model.count
+                        ++ " "
+                        ++ Helpers.String.pluralizeCount model.count localization.virtualComputer
+                        ++ "."
+
+                 else
+                    "Each person who uses it creates their own " ++ localization.virtualComputer ++ "."
+                )
+            ]
+
+
+{-| The copy button beside the field uses clipboard.js, which copies with `document.execCommand` from
+the user's click rather than through the Clipboard API, so it can succeed where `copyLink` was
+refused, for example outside a secure context, where the Clipboard API is missing (MDN,
+Clipboard.writeText: "Writing to the clipboard can only be done in a secure context"). It copies only
+on a click, though, so the field stays focusable for keyboard users to select and copy the link.
+-}
+linkToCopyByHand : View.Types.Context -> HelperTypes.LinkCopy -> Element.Element Msg
+linkToCopyByHand context linkCopy =
+    let
+        copyable =
+            copyableTextAccessory context.palette linkCopy.text
+    in
+    Element.row
+        [ Element.spacing spacer.px8, Element.width Element.fill ]
+        [ Input.text
+            [ Element.htmlAttribute (Html.Attributes.readonly True)
+            , Text.fontSize Text.Small
+            , copyable.id
+            ]
+            { onChange = \_ -> NoOp
+            , text = linkCopy.text
+            , placeholder = Nothing
+            , label = Input.labelHidden "Link to this form"
+            }
+        , copyable.accessory
+        ]
 
 
 {-| Uploading a key goes back to this form through its URL, which leaves out cloud-init user data, the

@@ -104,6 +104,31 @@ app.ports.instantiateClipboardJs.subscribe(() => {
   const clipboard = new ClipboardJS(".copy-button");
 });
 
+// Copy a link & report the outcome, so the app confirms only a copy that happened. clipboard.js can't
+// serve here: it copies on a click, which a keyboard press of an elm-ui button never sends. The
+// Clipboard API exists only in a secure context, which includes localhost & *.localhost, & Firefox &
+// Safari also require transient user activation, so either can refuse.
+//  https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API
+app.ports.copyLink.subscribe((requested) => {
+  let text = requested;
+  try {
+    text = new URL(requested).href;
+  } catch (_) {
+    // Not an absolute URL; copy it as given.
+  }
+  const report = (copied) =>
+    app.ports.receiveLinkCopy.send({ requested, text, copied });
+  // Without the Clipboard API, a rejected promise reports the failure as a refused write does, after
+  // this subscriber returns rather than from inside it.
+  const written = navigator.clipboard
+    ? navigator.clipboard.writeText(text)
+    : Promise.reject(new Error("The Clipboard API is unavailable"));
+  written.then(
+    () => report(true),
+    () => report(false)
+  );
+});
+
 app.ports.setFavicon.subscribe((url) => {
   // From https://stackoverflow.com/questions/260857/changing-website-favicon-dynamically
   var link = document.querySelector("link[rel~='icon']");

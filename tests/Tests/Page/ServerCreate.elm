@@ -1,4 +1,4 @@
-module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, ownUrlSuite)
+module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, linkCopyMessageSuite, linkCopySuite, ownUrlSuite, sharedLinkSuite)
 
 import Dict
 import Expect
@@ -6,10 +6,12 @@ import Helpers.RemoteDataPlusPlus as RDPP
 import OpenStack.Types as OSTypes
 import Page.ServerCreate
 import Route
+import ServerDeploy exposing (cloudInitUserDataTemplate)
 import State.Navigation exposing (Navigation(..))
 import Style.Widgets.NumericTextInput.Types exposing (NumericTextInput(..))
 import Test exposing (Test, describe, test)
 import Time
+import Types.Defaults
 import Types.HelperTypes exposing (FloatingIpAssignmentStatus(..), FloatingIpOption(..), FloatingIpReuseOption(..), SelectedFlavor(..))
 import Types.View exposing (ProjectViewConstructor(..), ViewState(..))
 import Url
@@ -80,6 +82,7 @@ untouchedForm =
         , requestedFlavorId = Nothing
         , defaultFormFields = Dict.empty
         , urlWrite = 0
+        , linkCopy = Nothing
         }
 
 
@@ -452,4 +455,135 @@ keypairCheckSuite =
             \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck failed Nothing)
         , test "a key is ready once the user's keys load" <|
             \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck loaded (Just "my-key"))
+        ]
+
+
+sharedLinkSuite : Test
+sharedLinkSuite =
+    let
+        shared form =
+            ( (Page.ServerCreate.shareParams form).formFields, Page.ServerCreate.sharedLinkLeavesOut form )
+
+        -- The page starts from Exosphere's own boot script, which the URL leaves out only once changed.
+        -- Choosing "my-key" is the fixture's default, which the URL never carries.
+        untouched =
+            { untouchedForm | userDataTemplate = cloudInitUserDataTemplate }
+    in
+    describe "a link to the create instance form for other people"
+        [ test "passes on the form's URL when nothing in it is the user's own" <|
+            \_ ->
+                let
+                    form =
+                        { untouched | serverName = "workshop", count = 3 }
+                in
+                Expect.equal ( (Page.ServerCreate.routeParams form).formFields, [] ) (shared form)
+        , test "leaves out the user's own SSH key & says so" <|
+            \_ ->
+                let
+                    form =
+                        { untouched | serverName = "workshop", keypairName = Just "other-key", keypairChosen = True }
+                in
+                Expect.equal ( Dict.fromList [ ( "name", "workshop" ) ], [ Page.ServerCreate.OwnKeypair ] ) (shared form)
+        , test "passes on choosing no SSH key" <|
+            \_ ->
+                let
+                    form =
+                        { untouched | keypairName = Nothing, keypairChosen = True }
+                in
+                Expect.equal ( (Page.ServerCreate.routeParams form).formFields, [] ) (shared form)
+        , test "leaves out a specific floating IP address & says so" <|
+            \_ ->
+                Expect.equal ( Dict.empty, [ Page.ServerCreate.ChosenFloatingIp ] )
+                    (shared { untouched | floatingIpCreationOption = UseFloatingIp (UseExistingFloatingIp "ip-uuid") Unknown })
+        , test "passes on a new floating IP address" <|
+            \_ ->
+                Expect.equal ( Dict.fromList [ ( "floatingip", "new" ) ], [] )
+                    (shared { untouched | floatingIpCreationOption = UseFloatingIp CreateNewFloatingIp Unknown })
+        , test "says what the form's URL never carries, before what it left out" <|
+            \_ ->
+                Expect.equal
+                    [ Page.ServerCreate.UserDataChanges
+                    , Page.ServerCreate.Workflow
+                    , Page.ServerCreate.CredentialInjection
+                    , Page.ServerCreate.OwnKeypair
+                    ]
+                    (Page.ServerCreate.sharedLinkLeavesOut
+                        { untouchedForm
+                            | userDataTemplate = "#!/bin/sh"
+                            , includeWorkflow = True
+                            , injectOpenStackCredentials = True
+                            , keypairName = Just "other-key"
+                            , keypairChosen = True
+                        }
+                    )
+        ]
+
+
+linkCopySuite : Test
+linkCopySuite =
+    let
+        copied link =
+            { requested = link, text = link, copied = True }
+    in
+    describe "the outcome of copying a link to the form"
+        [ test "is kept when the form still makes the copied link" <|
+            \_ ->
+                Expect.equal (Just (copied "link-a"))
+                    (Page.ServerCreate.withLinkCopy "link-a" (copied "link-a") untouchedForm).linkCopy
+        , test "is dropped when it arrives after the form changed the link" <|
+            \_ ->
+                Expect.equal (Just (copied "link-b"))
+                    ({ untouchedForm | linkCopy = Just (copied "link-b") }
+                        |> Page.ServerCreate.withLinkCopy "link-b" (copied "link-a")
+                        |> .linkCopy
+                    )
+        , test "is forgotten when an edit changes the link, so undoing the edit doesn't bring it back" <|
+            \_ ->
+                let
+                    before =
+                        { untouchedForm | serverName = "a", linkCopy = Just (copied "link-a") }
+
+                    edited =
+                        Page.ServerCreate.forgetChangedLinkCopy before { before | serverName = "b" }
+                in
+                Expect.equal Nothing
+                    (Page.ServerCreate.forgetChangedLinkCopy edited { edited | serverName = "a" }).linkCopy
+        , test "stays through an edit that leaves the link alone" <|
+            \_ ->
+                let
+                    before =
+                        { untouchedForm | keypairName = Just "my-key", linkCopy = Just (copied "link-a") }
+                in
+                Expect.equal (Just (copied "link-a"))
+                    (Page.ServerCreate.forgetChangedLinkCopy before { before | keypairName = Just "other-key", keypairChosen = True }).linkCopy
+        ]
+
+
+linkCopyMessageSuite : Test
+linkCopyMessageSuite =
+    let
+        message copied form =
+            Page.ServerCreate.linkCopyMessage Types.Defaults.localization
+                form
+                { requested = "link", text = "link", copied = copied }
+
+        untouched =
+            { untouchedForm | userDataTemplate = cloudInitUserDataTemplate }
+    in
+    describe "the note after copying a link to the form"
+        [ test "says what the link does & that each person creates their own instance" <|
+            \_ ->
+                Expect.equal
+                    "Link copied. Anyone already logged in to this project can use it to open this form with your current choices filled in. Each person who uses it creates their own instance."
+                    (message True untouched)
+        , test "says what the link leaves out & how many instances each person creates" <|
+            \_ ->
+                Expect.equal
+                    "Link copied. Anyone already logged in to this project can use it to open this form with your current choices filled in. It leaves out your changes to the boot script and the workflow, so those start at their defaults. Each person who uses it creates 3 instances."
+                    (message True { untouched | userDataTemplate = "#!/bin/sh", includeWorkflow = True, count = 3 })
+        , test "asks the user to copy the link by hand when the browser refused" <|
+            \_ ->
+                Expect.equal
+                    "Couldn't copy the link. Copy it from the box below. Anyone already logged in to this project can use it to open this form with your current choices filled in. Each person who uses it creates their own instance."
+                    (message False untouched)
         ]
