@@ -8,6 +8,7 @@ module Route exposing
     , fromUrl
     , pushUrl
     , replaceUrl
+    , toAbsoluteUrl
     , toAnalyticsUrl
     , toUrl
     )
@@ -93,6 +94,14 @@ can only return the user to creating an instance in the same project, never to a
 returnToKey : String
 returnToKey =
     "returnto"
+
+
+{-| A route as a link to share outside the app, such as in an email or a chat. Only the origin of
+`baseUrl` is used.
+-}
+toAbsoluteUrl : Url.Url -> Maybe String -> Route -> String
+toAbsoluteUrl baseUrl maybePathPrefix route =
+    Url.toString { baseUrl | path = "", query = Nothing, fragment = Nothing } ++ toUrl maybePathPrefix route
 
 
 {-| Generates a url to the given route (including the project's path prefix if the app lives in a subdirectory).

@@ -20,6 +20,7 @@ routeSuite =
         , rootSuite
         , queryValueDecodingSuite
         , analyticsUrlSuite
+        , absoluteUrlSuite
         ]
 
 
@@ -734,4 +735,61 @@ analyticsUrlSuite =
                         (losslessRoutes ++ lossyRoutes)
                 )
             )
+        ]
+
+
+absoluteUrlSuite : Test
+absoluteUrlSuite =
+    let
+        origin =
+            { protocol = Url.Https
+            , host = "try.exosphere.app"
+            , port_ = Nothing
+            , path = ""
+            , query = Nothing
+            , fragment = Nothing
+            }
+    in
+    describe "a route as a link to share"
+        [ test "joins the app's origin & the route" <|
+            \_ ->
+                Expect.equal "https://try.exosphere.app/helpabout"
+                    (Route.toAbsoluteUrl origin Nothing Route.HelpAbout)
+        , test "keeps the path prefix of an app in a subdirectory" <|
+            \_ ->
+                Expect.equal "https://try.exosphere.app/exosphere/helpabout"
+                    (Route.toAbsoluteUrl origin (Just "exosphere") Route.HelpAbout)
+        , test "reads a link back once a browser has percent-encoded it" <|
+            \_ ->
+                let
+                    route =
+                        Route.ProjectRoute { projectUuid = "p", regionId = Just "IU" }
+                            (Route.ServerCreate
+                                { imageUuid = "i"
+                                , imageName = "Ubuntu 24.04 (Noble) [été] \"x\" <b>"
+                                , restrictFlavorIds = Nothing
+                                , deployGuacamole = Nothing
+                                , formFields = Dict.fromList [ ( "name", "a b&c#d" ) ]
+                                }
+                            )
+
+                    link =
+                        Route.toAbsoluteUrl { origin | protocol = Url.Http, host = "localhost", port_ = Just 8000 } Nothing route
+
+                    -- `new URL(link).href` for `link`, as checked in Node
+                    encoded =
+                        "http://localhost:8000/projects/p/regions/IU/createserver?deployguac=nothing&imagename=Ubuntu+24.04+(Noble)+[%C3%A9t%C3%A9]+%22x%22+%3Cb%3E&imageuuid=i&name=a+b%26c%23d&restrictflavorids=false"
+
+                    readBack =
+                        Url.fromString >> Maybe.map (Route.fromUrl Nothing Route.Home)
+                in
+                Expect.equal [ Just route, Just route ] (List.map readBack [ link, encoded ])
+        , test "ignores any path, query or fragment on the origin" <|
+            \_ ->
+                Expect.equal "http://localhost:8000/helpabout"
+                    (Route.toAbsoluteUrl
+                        { origin | protocol = Url.Http, host = "localhost", port_ = Just 8000, path = "/projects", query = Just "a=b", fragment = Just "x" }
+                        Nothing
+                        Route.HelpAbout
+                    )
         ]
