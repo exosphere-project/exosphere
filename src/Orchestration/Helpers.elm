@@ -60,7 +60,18 @@ pollRDPP rdpp time pollIntervalMs =
         receivedRecentlyEnough =
             case rdpp.data of
                 RDPP.DoHave _ receivedTime ->
-                    Time.posixToMillis time < (Time.posixToMillis receivedTime + pollIntervalMs)
+                    let
+                        lastAttemptMs =
+                            case rdpp.refreshStatus of
+                                RDPP.NotLoading (Just ( _, errorReceivedTime )) ->
+                                    -- Wait the poll interval after a failed refresh too,
+                                    -- or a request that keeps failing is retried on every tick
+                                    max (Time.posixToMillis receivedTime) (Time.posixToMillis errorReceivedTime)
+
+                                _ ->
+                                    Time.posixToMillis receivedTime
+                    in
+                    Time.posixToMillis time < (lastAttemptMs + pollIntervalMs)
 
                 RDPP.DontHave ->
                     case rdpp.refreshStatus of
