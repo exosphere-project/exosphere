@@ -167,7 +167,8 @@ serviceCatalogToEndpoints catalog maybeRegionId =
                 |> String.replace "/v2.0/" "/v2.1/"
 
         endpoints =
-            [ ( "cinder", getService "volumev3" )
+            [ -- block-storage is Cinder's official type; volumev3 goes first so clouds listing both behave as before
+              ( "cinder", Maybe.Extra.or (getService "volumev3") (getService "block-storage") )
             , ( "glance", getService "image" )
             , ( "keystone", getService "identity" )
             , ( "manila", getService "sharev2" )
