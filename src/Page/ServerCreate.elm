@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (Model, Msg(..), applyFormFields, formFields, init, routeParams, routeParamsWithKeypair, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults)
+module Page.ServerCreate exposing (KeypairCheck(..), Model, Msg(..), applyFormFields, formFields, init, keypairCheck, routeParams, routeParamsWithKeypair, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withOfferedFloatingIp)
 
 import Dict exposing (Dict)
 import Element
@@ -40,8 +40,8 @@ import Style.Widgets.Button as Button
 import Style.Widgets.CopyableText exposing (copyableTextAccessory)
 import Style.Widgets.Icon as Icon exposing (featherIcon)
 import Style.Widgets.Link as Link
-import Style.Widgets.NumericTextInput.NumericTextInput exposing (numericTextInput)
-import Style.Widgets.NumericTextInput.Types exposing (NumericTextInput(..))
+import Style.Widgets.NumericTextInput.NumericTextInput as NumericTextInput exposing (numericTextInput)
+import Style.Widgets.NumericTextInput.Types exposing (NumericTextInput(..), NumericTextInputParams)
 import Style.Widgets.Select
 import Style.Widgets.Spacer exposing (spacer)
 import Style.Widgets.Spinner as Spinner
@@ -89,6 +89,7 @@ type Msg
     | GotShowAdvancedOptions Bool
     | GotKeypairName (Maybe String)
     | GotKeypairs
+    | GotFloatingIps
     | GotSecurityGroups (List OSTypes.SecurityGroup)
     | GotSecurityGroupUuid (Maybe OSTypes.SecurityGroupUuid)
     | GotDeployGuacamole (Maybe Bool)
@@ -124,12 +125,20 @@ init context project params =
 
                 _ ->
                     model
+
+        withLoadedFloatingIps model =
+            if RDPP.gotData project.floatingIps then
+                withOfferedFloatingIp (offeredFloatingIpUuids project) model
+
+            else
+                model
     in
     initialForm context project params
         |> withFormDefaults
         |> applyFormFields (RDPP.toMaybe project.flavors) params.formFields
         |> withLoadedSecurityGroups
         |> withLoadedKeypairs
+        |> withLoadedFloatingIps
 
 
 initialForm : View.Types.Context -> Project -> Route.ServerCreateParams -> Model
@@ -335,6 +344,37 @@ withProjectSecurityGroups context project securityGroups =
         (List.map .uuid (defaults ++ List.filter (securityGroupTaggedAs securityGroupExoTags.preset) securityGroups))
 
 
+{-| The project's floating IPs the form offers to reuse: those not assigned to anything.
+-}
+unassignedFloatingIps : Project -> List OSTypes.FloatingIp
+unassignedFloatingIps project =
+    project.floatingIps
+        |> RDPP.withDefault []
+        |> List.filter (\ip -> ip.portUuid == Nothing)
+
+
+offeredFloatingIpUuids : Project -> List OSTypes.IpAddressUuid
+offeredFloatingIpUuids project =
+    unassignedFloatingIps project |> List.map .uuid
+
+
+{-| Keep an existing floating IP the form holds only if the form offers it. Any other, such as one in a link
+from another project, falls back to the default rather than failing to attach after the instance is created.
+-}
+withOfferedFloatingIp : List OSTypes.IpAddressUuid -> Model -> Model
+withOfferedFloatingIp offeredUuids model =
+    case model.floatingIpCreationOption of
+        UseFloatingIp (UseExistingFloatingIp ipUuid) _ ->
+            if List.member ipUuid offeredUuids then
+                model
+
+            else
+                { model | floatingIpCreationOption = Automatic }
+
+        _ ->
+            model
+
+
 type alias FormFieldCodec =
     { key : String
     , encode : Model -> Maybe String
@@ -418,18 +458,12 @@ formFieldCodecs =
                         )
       , decode =
             \_ value model ->
+                -- Read the size as the box reads a typed one, so an empty value blocks Create rather than
+                -- creating no volume. The volume quota is unknown here, so a size over it reads as valid,
+                -- but it still blocks Create: it leaves the quota room for no instances.
                 { model
                     | volSizeTextInput =
-                        Just
-                            (case String.toInt value of
-                                Just size ->
-                                    ValidNumericTextInput size
-
-                                Nothing ->
-                                    -- The disk size box is required, so it reads an empty value as invalid,
-                                    -- blocking Create, rather than as blank, which creates no volume.
-                                    InvalidNumericTextInput value
-                            )
+                        Just (NumericTextInput.validate (rootDiskSizeInputParams Nothing Nothing) value |> Tuple.first)
                 }
       }
     , { key = "network"
@@ -566,6 +600,51 @@ withDefaultKeypair defaultKeypairName keypairNames model =
         { withDefault | keypairName = defaultKeypairName, keypairChosen = False }
 
 
+{-| Whether Create can use the key the form holds. Only a link can choose a key before the user's keys
+load, and Create waits for them so that a key the user lacks falls back to the default first: Nova looks
+a server's `key_name` up among the calling user's keys, and rejects one the user lacks with a 400
+`"Invalid key_name provided."` (`objects.KeyPair.get_by_name(context, context.user_id, key_name)` in
+nova/compute/api.py, mapped to that error in nova/api/openstack/compute/servers.py), so an unchecked
+key would fail only at Create.
+-}
+type KeypairCheck
+    = KeypairReady
+    | KeypairAwaitingKeys
+      -- The keys failed to load, so the key cannot be checked until the page asks for them again, which
+      -- it does only when opened. Create stays blocked until the user chooses no key instead.
+    | KeypairUncheckable
+
+
+keypairCheck : RDPP.RemoteDataPlusPlus error (List OSTypes.Keypair) -> Maybe OSTypes.KeypairName -> KeypairCheck
+keypairCheck keypairs keypairName =
+    if keypairName == Nothing || RDPP.gotData keypairs then
+        KeypairReady
+
+    else if keypairsFailedToLoad keypairs then
+        KeypairUncheckable
+
+    else
+        KeypairAwaitingKeys
+
+
+keypairsFailedToLoad : RDPP.RemoteDataPlusPlus error (List OSTypes.Keypair) -> Bool
+keypairsFailedToLoad keypairs =
+    case ( keypairs.data, keypairs.refreshStatus ) of
+        ( RDPP.DontHave, RDPP.NotLoading (Just _) ) ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether the key picker offers its choices despite the user's keys failing to load: once a link or the
+user has chosen a key setting, so that None stays on offer as the way past a key Create cannot check.
+-}
+keypairChoiceWithoutKeys : Project -> Model -> Bool
+keypairChoiceWithoutKeys project model =
+    model.keypairChosen && keypairsFailedToLoad project.keypairs
+
+
 withProjectKeypairs : Project -> Model -> Model
 withProjectKeypairs project =
     withDefaultKeypair (initialKeypairName project) (project.keypairs |> RDPP.withDefault [] |> List.map .name)
@@ -633,16 +712,10 @@ getAllowedFlavors model projectFlavors =
                 Nothing ->
                     projectFlavors
 
+                -- An instance type's flavor restriction lists the flavors the user may choose from
+                -- (docs/instance-types.md), as the flavor picker shows them.
                 Just restrictedFlavorIds ->
-                    List.filterMap
-                        (\flavor ->
-                            if List.member flavor.id restrictedFlavorIds then
-                                Nothing
-
-                            else
-                                Just flavor
-                        )
-                        projectFlavors
+                    List.filter (\flavor -> List.member flavor.id restrictedFlavorIds) projectFlavors
     in
     GetterSetters.sortedFlavors allowedFlavors
 
@@ -720,9 +793,15 @@ updateForm msg { viewContext } project model =
             ( enforceQuotaCompliance viewContext project { model | count = count }, Cmd.none, SharedMsg.NoOp )
 
         GotCreateServerButtonPressed netUuid flavorId ->
-            ( { model | createServerAttempted = True }
+            let
+                -- An existing floating IP from a link is checked as the project's floating IPs arrive, so one
+                -- still unchecked when Create is pressed is treated as one the project does not offer.
+                checkedModel =
+                    withOfferedFloatingIp (offeredFloatingIpUuids project) { model | createServerAttempted = True }
+            in
+            ( checkedModel
             , Cmd.none
-            , SharedMsg.ProjectMsg (GetterSetters.projectIdentifier project) (SharedMsg.RequestCreateServer model netUuid flavorId)
+            , SharedMsg.ProjectMsg (GetterSetters.projectIdentifier project) (SharedMsg.RequestCreateServer checkedModel netUuid flavorId)
             )
 
         GotFlavorId flavorId ->
@@ -798,6 +877,14 @@ updateForm msg { viewContext } project model =
 
         GotInstallOperatingSystemUpdates installUpdates ->
             ( { model | installOperatingSystemUpdates = installUpdates }, Cmd.none, SharedMsg.NoOp )
+
+        GotFloatingIps ->
+            -- Any project's floating IPs arriving sends this, so this project's may not have loaded yet.
+            if RDPP.gotData project.floatingIps then
+                ( withOfferedFloatingIp (offeredFloatingIpUuids project) model, Cmd.none, SharedMsg.NoOp )
+
+            else
+                ( model, Cmd.none, SharedMsg.NoOp )
 
         GotFloatingIpCreationOption floatingIpOption ->
             ( { model | floatingIpCreationOption = floatingIpOption }, Cmd.none, SharedMsg.NoOp )
@@ -959,7 +1046,7 @@ capacitiesFor context project model flavor computeQuota volumeQuota =
         , projectUsages = RDPP.toMaybe project.projectUsages
         , volumeBackedGb =
             model.volSizeTextInput
-                |> Maybe.andThen Style.Widgets.NumericTextInput.NumericTextInput.toMaybe
+                |> Maybe.andThen NumericTextInput.toMaybe
         , volumeQuota = volumeQuota
         }
 
@@ -1117,7 +1204,7 @@ view context project currentTime model =
                 invalidInputs =
                     invalidVolSizeTextInput
                         || invalidWorkflowTextInput
-                        || keypairAwaitingKeys
+                        || (keypairCheckResult /= KeypairReady)
                         || selectedFlavorExceedsLimits
                         || countExceedsLimits
                         || not hasAvailableResources
@@ -1227,12 +1314,20 @@ view context project currentTime model =
                         invalidMessage context.palette <|
                             FlavorLimits.invalidSelectionMessage context.localization
 
-                    else if keypairAwaitingKeys then
+                    else if keypairCheckResult == KeypairAwaitingKeys then
                         Text.body <|
                             String.join " "
                                 [ "Loading your"
                                 , Helpers.String.pluralize context.localization.pkiPublicKeyForSsh
                                 , "to check the one this link chose"
+                                ]
+
+                    else if keypairCheckResult == KeypairUncheckable then
+                        warningMessage context.palette <|
+                            String.join " "
+                                [ "Could not load your"
+                                , Helpers.String.pluralize context.localization.pkiPublicKeyForSsh
+                                , "to check the one this link chose. Choose None to create without one, or reload the page to try again."
                                 ]
 
                     else
@@ -1277,15 +1372,15 @@ view context project currentTime model =
                 hasAnyKeypairs =
                     project.keypairs |> RDPP.withDefault [] |> List.isEmpty |> not
 
-                -- Only a link can choose a key before the user's keys load. Create waits for them, so the
-                -- key is shown, and one the user lacks falls back to the default, before it can be used.
-                keypairAwaitingKeys : Bool
-                keypairAwaitingKeys =
-                    model.keypairName /= Nothing && RDPP.toMaybe project.keypairs == Nothing
+                keypairCheckResult : KeypairCheck
+                keypairCheckResult =
+                    keypairCheck project.keypairs model.keypairName
 
+                -- Keep the picker outside Advanced Options while Create waits on a link's key, and after keys that
+                -- failed to load, so None, the way past them, stays in view once chosen.
                 keypairPickerUpFront : Bool
                 keypairPickerUpFront =
-                    hasAnyKeypairs || keypairAwaitingKeys
+                    hasAnyKeypairs || keypairCheckResult /= KeypairReady || keypairChoiceWithoutKeys project model
 
                 maybeOperatingSystem =
                     maybeImage |> Maybe.andThen detectImageOperatingSystem
@@ -1534,6 +1629,18 @@ view context project currentTime model =
         ]
 
 
+{-| The root disk size box, given the most GB the volume quota leaves and the size to suggest.
+-}
+rootDiskSizeInputParams : Maybe Int -> Maybe Int -> NumericTextInputParams
+rootDiskSizeInputParams maxVal defaultVal =
+    { labelText = "Root disk size (GB)"
+    , minVal = Just 2
+    , maxVal = maxVal
+    , defaultVal = defaultVal
+    , required = True
+    }
+
+
 volBackedPrompt : Project -> View.Types.Context -> Model -> OSTypes.VolumeQuota -> OSTypes.Flavor -> Element.Element Msg
 volBackedPrompt project context model volumeQuota flavor =
     let
@@ -1643,18 +1750,15 @@ volBackedPrompt project context model volumeQuota flavor =
             Just volSizeTextInput ->
                 let
                     defaultVolNumericInputParams =
-                        { labelText = "Root disk size (GB)"
-                        , minVal = Just 2
-                        , maxVal =
-                            case volumeSizeGbAvail of
+                        rootDiskSizeInputParams
+                            (case volumeSizeGbAvail of
                                 OSTypes.Limit l ->
                                     Just l
 
                                 OSTypes.Unlimited ->
                                     Nothing
-                        , defaultVal = Just defaultVolSizeGB
-                        , required = True
-                        }
+                            )
+                            (Just defaultVolSizeGB)
                 in
                 Element.row [ Element.spacing spacer.px8 ]
                     [ numericTextInput
@@ -2437,9 +2541,7 @@ floatingIpPicker context project model =
                 UseFloatingIp reuseOption _ ->
                     let
                         unassignedFloatingIpOptions =
-                            project.floatingIps
-                                |> RDPP.withDefault []
-                                |> List.filter (\ip -> ip.portUuid == Nothing)
+                            unassignedFloatingIps project
                                 |> List.map
                                     (\ip ->
                                         Input.option
@@ -2497,8 +2599,8 @@ floatingIpPicker context project model =
 keypairPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 keypairPicker context project model =
     let
-        keypairAsOption keypair =
-            Input.option (Just keypair.name) (Element.text keypair.name)
+        keypairNameAsOption keypairName =
+            Input.option (Just keypairName) (Element.text keypairName)
 
         noneOption =
             Input.option Nothing (Element.text "None")
@@ -2529,21 +2631,34 @@ keypairPicker context project model =
                     ]
 
             else
-                Input.radio [ Element.spacing spacer.px4 ]
-                    { label = Input.labelHidden promptText
-                    , onChange = \keypairName -> GotKeypairName <| keypairName
-                    , options = noneOption :: List.map keypairAsOption keypairs
-                    , selected = Just model.keypairName
-                    }
+                keypairNamesRadio (List.map .name keypairs)
+
+        keypairNamesRadio keypairNames =
+            Input.radio [ Element.spacing spacer.px4 ]
+                { label = Input.labelHidden promptText
+                , onChange = \keypairName -> GotKeypairName <| keypairName
+                , options = noneOption :: List.map keypairNameAsOption keypairNames
+                , selected = Just model.keypairName
+                }
+
+        renderedKeypairs =
+            VH.renderRDPP
+                context
+                project.keypairs
+                (Helpers.String.pluralize context.localization.pkiPublicKeyForSsh)
+                renderKeypairs
     in
     Element.column
         [ Element.spacing spacer.px12 ]
         [ Text.strong promptText
-        , VH.renderRDPP
-            context
-            project.keypairs
-            (Helpers.String.pluralize context.localization.pkiPublicKeyForSsh)
-            renderKeypairs
+        , if keypairChoiceWithoutKeys project model then
+            Element.column [ Element.spacing spacer.px12 ]
+                [ renderedKeypairs
+                , keypairNamesRadio (model.keypairName |> Maybe.map List.singleton |> Maybe.withDefault [])
+                ]
+
+          else
+            renderedKeypairs
         , let
             text =
                 String.concat [ "Upload a new ", context.localization.pkiPublicKeyForSsh ]
@@ -2939,7 +3054,7 @@ compareDiskSize project model =
                             Nothing
 
                 Just volSize ->
-                    Style.Widgets.NumericTextInput.NumericTextInput.toMaybe volSize
+                    NumericTextInput.toMaybe volSize
 
         isDiskSizeEnough : Int -> Int -> Helpers.ValidationResult.ValidationResult Int
         isDiskSizeEnough disk imageMin =

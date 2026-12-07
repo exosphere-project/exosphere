@@ -1,4 +1,4 @@
-module Style.Widgets.NumericTextInput.NumericTextInput exposing (numericTextInput, toMaybe)
+module Style.Widgets.NumericTextInput.NumericTextInput exposing (numericTextInput, toMaybe, validate)
 
 import Element
 import Element.Font as Font
@@ -24,58 +24,6 @@ numericTextInput palette attribs currentVal params onchangeFunc =
                 BlankNumericTextInput ->
                     ""
 
-        runValidators : String -> ( NumericTextInput, Maybe String )
-        runValidators s =
-            let
-                tooLarge : Int -> Maybe String
-                tooLarge v =
-                    Maybe.andThen
-                        (\max ->
-                            if v > max then
-                                Just ("Input is too large, must be " ++ String.fromInt max ++ " or smaller")
-
-                            else
-                                Nothing
-                        )
-                        params.maxVal
-
-                tooSmall : Int -> Maybe String
-                tooSmall v =
-                    Maybe.andThen
-                        (\min ->
-                            if v < min then
-                                Just ("Input is too small, must be " ++ String.fromInt min ++ " or larger")
-
-                            else
-                                Nothing
-                        )
-                        params.minVal
-            in
-            if String.isEmpty s then
-                if params.required then
-                    ( InvalidNumericTextInput s, Just "Input is required." )
-
-                else
-                    ( BlankNumericTextInput, Nothing )
-
-            else
-                case String.toInt s of
-                    Just i ->
-                        case tooLarge i of
-                            Just reason ->
-                                ( InvalidNumericTextInput s, Just reason )
-
-                            Nothing ->
-                                case tooSmall i of
-                                    Just reason_ ->
-                                        ( InvalidNumericTextInput s, Just reason_ )
-
-                                    Nothing ->
-                                        ( ValidNumericTextInput i, Nothing )
-
-                    Nothing ->
-                        ( InvalidNumericTextInput s, Just "Input must be a whole number." )
-
         textInput =
             Input.text
                 attribs
@@ -84,7 +32,7 @@ numericTextInput palette attribs currentVal params onchangeFunc =
                     Maybe.map
                         (\v -> Input.placeholder [] (Element.text <| String.fromInt v))
                         params.defaultVal
-                , onChange = \v -> runValidators v |> Tuple.first |> onchangeFunc
+                , onChange = \v -> validate params v |> Tuple.first |> onchangeFunc
                 , label =
                     let
                         requiredIndicator =
@@ -98,7 +46,7 @@ numericTextInput palette attribs currentVal params onchangeFunc =
                 }
 
         warnText =
-            case runValidators currentValStr |> Tuple.second of
+            case validate params currentValStr |> Tuple.second of
                 Nothing ->
                     Element.none
 
@@ -128,3 +76,58 @@ toMaybe numericTextInput_ =
 
         BlankNumericTextInput ->
             Nothing
+
+
+{-| Read text as the input would read it if the user typed it, with the reason it is invalid, if it is.
+-}
+validate : NumericTextInputParams -> String -> ( NumericTextInput, Maybe String )
+validate params s =
+    let
+        tooLarge : Int -> Maybe String
+        tooLarge v =
+            Maybe.andThen
+                (\max ->
+                    if v > max then
+                        Just ("Input is too large, must be " ++ String.fromInt max ++ " or smaller")
+
+                    else
+                        Nothing
+                )
+                params.maxVal
+
+        tooSmall : Int -> Maybe String
+        tooSmall v =
+            Maybe.andThen
+                (\min ->
+                    if v < min then
+                        Just ("Input is too small, must be " ++ String.fromInt min ++ " or larger")
+
+                    else
+                        Nothing
+                )
+                params.minVal
+    in
+    if String.isEmpty s then
+        if params.required then
+            ( InvalidNumericTextInput s, Just "Input is required." )
+
+        else
+            ( BlankNumericTextInput, Nothing )
+
+    else
+        case String.toInt s of
+            Just i ->
+                case tooLarge i of
+                    Just reason ->
+                        ( InvalidNumericTextInput s, Just reason )
+
+                    Nothing ->
+                        case tooSmall i of
+                            Just reason_ ->
+                                ( InvalidNumericTextInput s, Just reason_ )
+
+                            Nothing ->
+                                ( ValidNumericTextInput i, Nothing )
+
+            Nothing ->
+                ( InvalidNumericTextInput s, Just "Input must be a whole number." )

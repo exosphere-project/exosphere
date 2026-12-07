@@ -1,13 +1,15 @@
-module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairUploadConfirmationSuite, ownUrlSuite)
+module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, ownUrlSuite)
 
 import Dict
 import Expect
+import Helpers.RemoteDataPlusPlus as RDPP
 import OpenStack.Types as OSTypes
 import Page.ServerCreate
 import Route
 import State.Navigation exposing (Navigation(..))
 import Style.Widgets.NumericTextInput.Types exposing (NumericTextInput(..))
 import Test exposing (Test, describe, test)
+import Time
 import Types.HelperTypes exposing (FloatingIpAssignmentStatus(..), FloatingIpOption(..), FloatingIpReuseOption(..), SelectedFlavor(..))
 import Types.View exposing (ProjectViewConstructor(..), ViewState(..))
 import Url
@@ -190,14 +192,21 @@ formFieldsSuite =
                     Expect.equal
                         ( Just "f-big", DefaultFlavorSelection, Dict.singleton "flavor" "f-big" )
                         ( requested.requestedFlavorId, requested.selectedFlavor, Page.ServerCreate.formFields requested )
-            , test "that the form does not offer falls back to the default" <|
-                \_ ->
-                    let
-                        restricted =
-                            { untouchedForm | restrictFlavorIds = Just [ "f-big" ] }
-                                |> Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "flavor" "f-big")
-                    in
-                    Expect.equal ( Nothing, DefaultFlavorSelection ) ( restricted.requestedFlavorId, restricted.selectedFlavor )
+            , describe "under an instance type's flavor restriction"
+                (let
+                    restrictedTo flavorIds flavorId =
+                        { untouchedForm | restrictFlavorIds = Just flavorIds }
+                            |> Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "flavor" flavorId)
+                            |> (\model -> ( model.requestedFlavorId, model.selectedFlavor ))
+                 in
+                 [ test "is chosen when the restriction lists it" <|
+                    \_ -> Expect.equal ( Nothing, WithSelectedFlavor bigFlavor ) (restrictedTo [ "f-big" ] "f-big")
+                 , test "falls back to the default when the restriction leaves it out" <|
+                    \_ -> Expect.equal ( Nothing, DefaultFlavorSelection ) (restrictedTo [ "f-big" ] "f-small")
+                 , test "is chosen when the restriction lists every project flavor" <|
+                    \_ -> Expect.equal ( Nothing, WithSelectedFlavor smallFlavor ) (restrictedTo [ "f-small", "f-big" ] "f-small")
+                 ]
+                )
             , test "that no longer exists falls back to the default" <|
                 \_ ->
                     let
@@ -206,10 +215,19 @@ formFieldsSuite =
                     in
                     Expect.equal ( Nothing, DefaultFlavorSelection ) ( unknown.requestedFlavorId, unknown.selectedFlavor )
             ]
-        , test "a volume with no size reads as the emptied box that blocks Create, not as no volume" <|
-            \_ ->
-                Expect.equal (Just (InvalidNumericTextInput ""))
-                    (Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "volume" "") untouchedForm).volSizeTextInput
+        , describe "a volume size from a link is read as the box reads a typed one"
+            (List.map
+                (\( description, value, expected ) ->
+                    test description <|
+                        \_ ->
+                            Expect.equal (Just expected)
+                                (Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "volume" value) untouchedForm).volSizeTextInput
+                )
+                [ ( "no size blocks Create, rather than creating no volume", "", InvalidNumericTextInput "" )
+                , ( "a size below the 2 GB minimum blocks Create", "1", InvalidNumericTextInput "1" )
+                , ( "the minimum is valid", "2", ValidNumericTextInput 2 )
+                ]
+            )
         , describe "a link that changes a field under Advanced Options opens them"
             (List.map
                 (\( key, value ) ->
@@ -255,6 +273,33 @@ formFieldsSuite =
                             |> groupsArrive [ "sg-default" ]
                             |> (\model -> ( model.securityGroupUuid, Page.ServerCreate.formFields model ))
                         )
+             ]
+            )
+        , describe "an existing floating IP from a link"
+            (let
+                fromLink value =
+                    Page.ServerCreate.applyFormFields (Just flavors) (Dict.singleton "floatingip" value) untouchedForm
+
+                ipsArrive offeredUuids model =
+                    let
+                        checked =
+                            Page.ServerCreate.withOfferedFloatingIp offeredUuids model
+                    in
+                    ( checked.floatingIpCreationOption, Page.ServerCreate.formFields checked )
+             in
+             [ test "stays chosen and in the URL when the form offers it" <|
+                \_ ->
+                    Expect.equal
+                        ( UseFloatingIp (UseExistingFloatingIp "ip-1") Unknown, Dict.singleton "floatingip" "ip-1" )
+                        (fromLink "ip-1" |> ipsArrive [ "ip-1" ] |> Tuple.mapSecond (Dict.remove "advanced"))
+             , test "falls back to the default, out of the URL, when the form does not offer it" <|
+                \_ ->
+                    Expect.equal ( Automatic, Dict.empty )
+                        (fromLink "ip-theirs" |> ipsArrive [ "ip-1" ] |> Tuple.mapSecond (Dict.remove "advanced"))
+             , test "leaves a choice of a new floating IP alone" <|
+                \_ ->
+                    Expect.equal (UseFloatingIp CreateNewFloatingIp Unknown)
+                        (fromLink "new" |> ipsArrive [] |> Tuple.first)
              ]
             )
         , describe "a value the form cannot use leaves the field as it was"
@@ -376,4 +421,35 @@ keypairUploadConfirmationSuite =
             \_ ->
                 Expect.equal (Page.ServerCreate.routeParams untouchedForm)
                     (Page.ServerCreate.routeParams { untouchedForm | uploadedKeypairName = Just "new-key" })
+        ]
+
+
+keypairCheckSuite : Test
+keypairCheckSuite =
+    let
+        keypair name =
+            { name = name, publicKey = "ssh-ed25519 AAAA", fingerprint = "SHA256:x" }
+
+        error =
+            Just ( "Service unavailable", Time.millisToPosix 0 )
+
+        failed =
+            RDPP.setNotLoading error RDPP.empty
+
+        loaded =
+            RDPP.setData (RDPP.DoHave [ keypair "my-key" ] (Time.millisToPosix 0)) RDPP.empty
+    in
+    describe "whether Create can use the form's SSH key"
+        [ test "a key waits before the user's keys arrive" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairAwaitingKeys (Page.ServerCreate.keypairCheck RDPP.empty (Just "their-key"))
+        , test "a key waits while the user's keys load" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairAwaitingKeys (Page.ServerCreate.keypairCheck (RDPP.setLoading RDPP.empty) (Just "their-key"))
+        , test "a key stays ready when a later request for keys the form already has fails" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck (RDPP.setNotLoading error loaded) (Just "my-key"))
+        , test "a key cannot be checked once the user's keys fail to load" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairUncheckable (Page.ServerCreate.keypairCheck failed (Just "their-key"))
+        , test "no key needs no check, so choosing None gets past keys that failed to load" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck failed Nothing)
+        , test "a key is ready once the user's keys load" <|
+            \_ -> Expect.equal Page.ServerCreate.KeypairReady (Page.ServerCreate.keypairCheck loaded (Just "my-key"))
         ]
