@@ -549,7 +549,7 @@ serverFromExoGuacStatus project server context currentTime tlsReverseProxyHostna
 
 
 {-| Whether Guacamole is reached over IPv6 on an instance that has finished its setup. Guacamole is
-running by then, so a token request that keeps failing is the network, and waiting will not fix it.
+running by then, so waiting will not fix a token request that keeps failing.
 -}
 setupDoneOverIpv6 : Maybe OSTypes.IpAddressValue -> RDPP.Haveness ( ExoSetupStatus, Maybe Time.Posix ) -> Bool
 setupDoneOverIpv6 maybeDestinationIp exoSetupStatus =
@@ -562,12 +562,15 @@ setupDoneOverIpv6 maybeDestinationIp exoSetupStatus =
 
 
 {-| Status to show when the Guacamole token request failed. An IPv6 destination means the instance has no
-floating IP, and the default security group does not let the proxy reach Guacamole over IPv6, so explain
-that instead of showing the raw error.
+floating IP, so the proxy reaches Guacamole at the instance's IPv6 address. Not every security group allows
+that, such as one a user made, or a cloud's default whose incoming rules cover only IPv4, so when the proxy
+could not reach the instance, explain that instead of showing the raw error. Any other error, such as
+Guacamole rejecting the passphrase, is shown as it is, because a floating IP or a security group rule would
+not fix it.
 -}
 guacTokenErrorStatus : Localization -> OSTypes.IpAddressValue -> Http.Error -> ITypes.InteractionStatus
 guacTokenErrorStatus localization destinationIp httpError =
-    if Cidr.isValidIPv6 destinationIp then
+    if Cidr.isValidIPv6 destinationIp && proxyCouldNotReachInstance httpError then
         ITypes.Unavailable <|
             String.join " "
                 [ localization.virtualComputer
@@ -585,6 +588,32 @@ guacTokenErrorStatus localization destinationIp httpError =
             ("Exosphere tried to authenticate to the Guacamole API, and received this error: "
                 ++ Helpers.httpErrorToString httpError
             )
+
+
+{-| Whether a request through the proxy failed before reaching the instance, rather than the instance
+answering with an error. A security group drops traffic it does not allow, so the proxy's connection hangs
+and the request times out. Nginx answers 502 Bad Gateway when the upstream connection fails, and 504 Gateway
+Timeout when it times out. A 502 can also be a refused connection, such as Guacamole not listening yet after a
+reboot, where the advice does not fit, but it is counted for a proxy with no route to the IPv6 address, which
+a floating IP does fix. A network error is the browser getting no usable response at all.
+-}
+proxyCouldNotReachInstance : Http.Error -> Bool
+proxyCouldNotReachInstance httpError =
+    case httpError of
+        Http.Timeout ->
+            True
+
+        Http.NetworkError ->
+            True
+
+        Http.BadStatus status ->
+            status == 502 || status == 504
+
+        Http.BadUrl _ ->
+            False
+
+        Http.BadBody _ ->
+            False
 
 
 type GuacType
