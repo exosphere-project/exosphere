@@ -76,6 +76,7 @@ You can run all of these but the browser tests locally. The easiest way is to se
  npm run elm:review
  npm run js:format
  npm run js:typecheck
+ npm run js:test
  ```
 
 ### Enabling CI On Your Fork

@@ -13,6 +13,7 @@
     "test": "npx elm-test-rs && npx elm-test-rs --project review",
     "js:format": "npx prettier --check .",
     "js:typecheck": "npx tsc",
+    "js:test": "node --test \"tests/js/*.test.mjs\"",
     "perf:auth": "npx playwright test ./performance-tests/auth.spec.mjs --config=./performance-tests/playwright.config.mjs",
     "perf:check": "npx playwright test ./performance-tests/check.spec.mjs --config=./performance-tests/playwright.config.mjs",
     "perf:test": "npx playwright test ./performance-tests/performance.spec.mjs --config=./performance-tests/playwright.config.mjs",
