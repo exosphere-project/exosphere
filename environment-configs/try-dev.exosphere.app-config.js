@@ -43,9 +43,19 @@ var config = {
 var _paq = (window._paq = window._paq || []);
 /* Exosphere reports each page view as an "exosphere:pageview" event carrying route templates with
    identifiers replaced, & the tracker reports those instead of tracking pages itself. Until the
-   first one, strip the query string, which can hold resource IDs, from anything it reports. */
+   first one, strip the query string, which can hold resource IDs, from the page's URL, & report
+   only the referrer's scheme & host: when one Exosphere page opens another in a new tab, the
+   referrer's path names projects & resources too. Not URL.origin, which is "null" for a scheme
+   such as android-app: (https://url.spec.whatwg.org/#concept-url-origin), & would hide the app a
+   visit came from. */
 _paq.push(["setCustomUrl", location.href.split(/[?#]/)[0]]);
-_paq.push(["setReferrerUrl", document.referrer.split(/[?#]/)[0]]);
+_paq.push([
+  "setReferrerUrl",
+  document.referrer &&
+    (function (referrer) {
+      return referrer.protocol + "//" + referrer.host;
+    })(new URL(document.referrer)),
+]);
 (function () {
   /* The first page view keeps the referrer set above, so visits keep their source. Later ones name
      the previous template, as https://developer.matomo.org/guides/spa-tracking does. */

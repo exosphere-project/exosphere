@@ -12,7 +12,7 @@ To use an analytics service with Exosphere, add its JavaScript tracking code to 
 
 1. Turn off the tracker's own page view tracking, including any tracking of browser history changes, & record a page view for each `exosphere:pageview` event instead, with the event's `url` & `title` in place of the page's own.
 2. Turn off automatic link, download & click tracking, & any feature that reads the page itself, such as element autocapture, dead click tracking, heatmaps & session replay. Link tracking reports the whole URL of a clicked link, including in-app links, whose URLs hold project & resource IDs, & the page's text names projects & resources.
-3. Strip the query string from any URL or referrer the tracker reports before the first event arrives.
+3. Strip the query string from any URL the tracker reports before the first event arrives, & report only the scheme & host of the page's referrer: when one Exosphere page opens another in a new tab, the referrer's path holds project & resource IDs.
 4. Register the listener in `config.js` itself. It runs before Exosphere starts, so the listener receives the first page view.
 
 Your `config.js` file should look something like this:
