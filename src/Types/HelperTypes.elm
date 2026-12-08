@@ -18,6 +18,7 @@ module Types.HelperTypes exposing
     , InstanceTypeImageFilters
     , InstanceTypeVersion
     , KeystoneHostname
+    , LinkCopy
     , ListQuery
     , Localization
     , MetadataFilter
@@ -346,6 +347,17 @@ type SelectedFlavor
     | WithSelectedFlavor OSTypes.Flavor
 
 
+{-| The outcome of copying a link to the clipboard. `requested` is the link the page asked to copy, so the
+page can show the outcome only while that is still the link it would copy; `text` is the link as the
+browser wrote it to the clipboard, or would have.
+-}
+type alias LinkCopy =
+    { requested : String
+    , text : String
+    , copied : Bool
+    }
+
+
 type alias CreateServerPageModel =
     { serverName : String
     , imageUuid : OSTypes.ImageUuid
@@ -378,4 +390,5 @@ type alias CreateServerPageModel =
     , requestedFlavorId : Maybe OSTypes.FlavorId
     , defaultFormFields : Dict String String
     , urlWrite : Int -- Counts form changes, so only the last of a burst writes the page URL
+    , linkCopy : Maybe LinkCopy -- The last Copy form link outcome, shown while the form still makes that link
     }
