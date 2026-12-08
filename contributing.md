@@ -24,6 +24,7 @@ In addition to [Running Exosphere For Development Work](docs/run-exosphere.md#fo
   - Run `npm install` and `npm run prepare` to set up `pre-commit` in your development environment.
   - When you try to `git commit`, pre-commit will run these, and stop the commit if anything fails:
     - unit tests in `tests/`
+    - JavaScript tests in `tests/js`
     - `elm-analyse` static analysis tool
     - `elm-format` Elm code formatter
     - `elm-review` code linting tool

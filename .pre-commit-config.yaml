@@ -44,3 +44,10 @@ repos:
         files: \.(js|mjs|cjs|jsx|ts|tsx)$
         pass_filenames: false
         entry: npm run js:typecheck
+
+      - id: js-test
+        name: test javascript
+        language: system
+        files: ^(index\.html|environment-configs/.*|tests/js/.*)$
+        pass_filenames: false
+        entry: npm run js:test
