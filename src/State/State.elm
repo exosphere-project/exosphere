@@ -1998,7 +1998,7 @@ processProjectSpecificMsg outerModel project msg =
                         |> mapToOuterModel outerModel
 
                 Just net ->
-                    ( outerModel, Rest.Neutron.requestCreateFloatingIp project net Nothing maybeIp )
+                    ( outerModel, Rest.Neutron.requestCreateFloatingIp project net Nothing maybeIp False )
                         |> mapToOuterMsg
 
         RequestDeleteShare shareUuid ->
@@ -5020,7 +5020,7 @@ processServerSpecificMsg outerModel project server serverMsgConstructor =
                         )
 
                 ( Just net, firstPort :: _ ) ->
-                    ( outerModel, Rest.Neutron.requestCreateFloatingIp project net (Just ( firstPort, server.osProps.uuid )) maybeIp )
+                    ( outerModel, Rest.Neutron.requestCreateFloatingIp project net (Just ( firstPort, server.osProps.uuid )) maybeIp False )
                         |> mapToOuterMsg
 
         RequestSetServerName newServerName ->
@@ -5326,7 +5326,7 @@ processServerSpecificMsg outerModel project server serverMsgConstructor =
                 ]
             )
 
-        ReceiveCreateServerFloatingIp errorContext result ->
+        ReceiveCreateServerFloatingIp byAutomatic errorContext result ->
             case result of
                 Ok ip ->
                     let
@@ -5366,17 +5366,34 @@ processServerSpecificMsg outerModel project server serverMsgConstructor =
                         |> mapToOuterModel outerModel
 
                 Err httpErrorWithBody ->
-                    let
-                        newErrorContext =
-                            if GetterSetters.serverPresentNotDeleting sharedModel server.osProps.uuid then
-                                errorContext
+                    if byAutomatic && OpenStack.Error.isExternalGatewayForFloatingIpNotFound httpErrorWithBody then
+                        -- Neutron found no router from the instance's subnet to the external network, so Automatic's
+                        -- guess that the instance needs a floating IP was wrong. Settle on none, and only log the error.
+                        let
+                            oldExoProps =
+                                server.exoProps
 
-                            else
-                                { errorContext | level = ErrorDebug }
-                    in
-                    processProjectSynchronousApiError sharedModel newErrorContext httpErrorWithBody
-                        |> mapToOuterMsg
-                        |> mapToOuterModel outerModel
+                            newSharedModel =
+                                GetterSetters.modelUpdateProject sharedModel <|
+                                    GetterSetters.projectUpdateServer project
+                                        { server | exoProps = { oldExoProps | floatingIpCreationOption = HelperTypes.DoNotUseFloatingIp } }
+                        in
+                        processProjectSynchronousApiError newSharedModel { errorContext | level = ErrorDebug } httpErrorWithBody
+                            |> mapToOuterMsg
+                            |> mapToOuterModel outerModel
+
+                    else
+                        let
+                            newErrorContext =
+                                if GetterSetters.serverPresentNotDeleting sharedModel server.osProps.uuid then
+                                    errorContext
+
+                                else
+                                    { errorContext | level = ErrorDebug }
+                        in
+                        processProjectSynchronousApiError sharedModel newErrorContext httpErrorWithBody
+                            |> mapToOuterMsg
+                            |> mapToOuterModel outerModel
 
         ReceiveAssignServerFloatingIp floatingIp ->
             let

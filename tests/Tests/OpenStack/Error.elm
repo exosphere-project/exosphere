@@ -1,6 +1,7 @@
-module Tests.OpenStack.Error exposing (decodeSynchronousOpenStackAPIErrorSuite, isQuotaErrorSuite)
+module Tests.OpenStack.Error exposing (decodeSynchronousOpenStackAPIErrorSuite, isExternalGatewayForFloatingIpNotFoundSuite, isQuotaErrorSuite)
 
 import Expect
+import Http
 import Json.Decode as Decode
 import OpenStack.Error as OSError
 import OpenStack.Types as OSTypes
@@ -59,5 +60,34 @@ isQuotaErrorSuite =
             \_ ->
                 OSError.isQuotaError
                     """{"forbidden": {"code": 403, "message": "Only volume-backed servers are allowed for flavors with zero disk."}}"""
+                    |> Expect.equal False
+        ]
+
+
+isExternalGatewayForFloatingIpNotFoundSuite : Test
+isExternalGatewayForFloatingIpNotFoundSuite =
+    let
+        externalGatewayNotFoundBody =
+            """{"NeutronError": {"type": "ExternalGatewayForFloatingIPNotFound", "message": "External network ext-net-uuid is not reachable from subnet subnet-uuid.  Therefore, cannot associate Port port-uuid with a Floating IP.", "detail": ""}}"""
+    in
+    describe "Tell Neutron's refusal of a floating IP for a subnet with no router to the external network"
+        [ test "a 404 naming ExternalGatewayForFloatingIPNotFound" <|
+            \_ ->
+                OSError.isExternalGatewayForFloatingIpNotFound { error = Http.BadStatus 404, body = externalGatewayNotFoundBody }
+                    |> Expect.equal True
+        , test "another Neutron 404" <|
+            \_ ->
+                OSError.isExternalGatewayForFloatingIpNotFound
+                    { error = Http.BadStatus 404
+                    , body = """{"NeutronError": {"type": "PortNotFound", "message": "Port port-uuid could not be found.", "detail": ""}}"""
+                    }
+                    |> Expect.equal False
+        , test "the same type with another status" <|
+            \_ ->
+                OSError.isExternalGatewayForFloatingIpNotFound { error = Http.BadStatus 409, body = externalGatewayNotFoundBody }
+                    |> Expect.equal False
+        , test "a body that isn't Neutron's JSON" <|
+            \_ ->
+                OSError.isExternalGatewayForFloatingIpNotFound { error = Http.BadStatus 404, body = "Not Found" }
                     |> Expect.equal False
         ]

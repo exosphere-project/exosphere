@@ -1,8 +1,10 @@
-module OpenStack.Error exposing (ErrorDomain(..), fieldForErrorDomain, isQuotaError, synchronousErrorJsonDecoder)
+module OpenStack.Error exposing (ErrorDomain(..), fieldForErrorDomain, isExternalGatewayForFloatingIpNotFound, isQuotaError, synchronousErrorJsonDecoder)
 
 import Dict
+import Http
 import Json.Decode as Decode
 import OpenStack.Types as OSTypes
+import Types.Error exposing (HttpErrorWithBody)
 
 
 type ErrorDomain
@@ -44,3 +46,15 @@ synchronousErrorJsonDecoder =
 isQuotaError : String -> Bool
 isQuotaError responseBody =
     String.contains "quota" (String.toLower responseBody)
+
+
+{-| Whether Neutron refused a floating IP because no router connects the port's subnet to the external network:
+neutron-lib's `ExternalGatewayForFloatingIPNotFound`, a `NotFound` that Neutron returns as a 404 with the class
+name as the `type` of its `NeutronError` body.
+-}
+isExternalGatewayForFloatingIpNotFound : HttpErrorWithBody -> Bool
+isExternalGatewayForFloatingIpNotFound { error, body } =
+    (error == Http.BadStatus 404)
+        && (Decode.decodeString (Decode.at [ fieldForErrorDomain NeutronError, "type" ] Decode.string) body
+                == Ok "ExternalGatewayForFloatingIPNotFound"
+           )

@@ -190,8 +190,11 @@ requestPorts project =
         )
 
 
-requestCreateFloatingIp : Project -> OSTypes.Network -> Maybe ( OSTypes.Port, OSTypes.ServerUuid ) -> Maybe OSTypes.IpAddressValue -> Cmd SharedMsg
-requestCreateFloatingIp project network maybePortServerUuid maybeIp =
+{-| Create a floating IP, for a server's port if given. `byAutomatic` says whether the server's Automatic floating
+IP option made the request, rather than the user.
+-}
+requestCreateFloatingIp : Project -> OSTypes.Network -> Maybe ( OSTypes.Port, OSTypes.ServerUuid ) -> Maybe OSTypes.IpAddressValue -> Bool -> Cmd SharedMsg
+requestCreateFloatingIp project network maybePortServerUuid maybeIp byAutomatic =
     let
         requestBody =
             Encode.object
@@ -227,7 +230,7 @@ requestCreateFloatingIp project network maybePortServerUuid maybeIp =
                     case maybePortServerUuid of
                         Just ( _, serverUuid ) ->
                             ServerMsg serverUuid <|
-                                ReceiveCreateServerFloatingIp errorContext result
+                                ReceiveCreateServerFloatingIp byAutomatic errorContext result
 
                         Nothing ->
                             ReceiveCreateProjectFloatingIp errorContext result

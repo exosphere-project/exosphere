@@ -293,7 +293,11 @@ requestFloatingIp project server =
                         cmd =
                             case reuseOption of
                                 CreateNewFloatingIp ->
-                                    Rest.Neutron.requestCreateFloatingIp project network (Just ( port_, server.osProps.uuid )) Nothing
+                                    Rest.Neutron.requestCreateFloatingIp project
+                                        network
+                                        (Just ( port_, server.osProps.uuid ))
+                                        Nothing
+                                        (server.exoProps.floatingIpCreationOption == Automatic)
 
                                 UseExistingFloatingIp ipUuid ->
                                     Rest.Neutron.requestAssignFloatingIp project port_ ipUuid

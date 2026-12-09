@@ -232,7 +232,8 @@ type ServerSpecificMsgConstructor
     | ResetServerAction
     | ReceiveConsoleUrl (Result HttpErrorWithBody OSTypes.ConsoleUrl)
     | ReceiveDeleteServer ErrorContext (Result HttpErrorWithBody ())
-    | ReceiveCreateServerFloatingIp ErrorContext (Result HttpErrorWithBody OSTypes.FloatingIp)
+      -- The Bool says whether the Automatic floating IP option made the request, rather than the user
+    | ReceiveCreateServerFloatingIp Bool ErrorContext (Result HttpErrorWithBody OSTypes.FloatingIp)
     | ReceiveAssignServerFloatingIp OSTypes.FloatingIp
     | ReceiveServerPassphrase OSTypes.ServerPassword
     | ReceiveSetServerName ErrorContext (Result HttpErrorWithBody String)
