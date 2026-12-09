@@ -56,6 +56,25 @@ isQuotaErrorSuite =
                 OSError.isQuotaError
                     """{"forbidden": {"code": 403, "message": "Quota exceeded for cores: Requested 4, but already used 8 of 10 cores"}}"""
                     |> Expect.equal True
+        , describe "Nova's other limits, whose messages start \"Maximum number of\""
+            (List.map
+                (\message ->
+                    test message <|
+                        \_ ->
+                            OSError.isQuotaError ("{\"forbidden\": {\"code\": 403, \"message\": \"" ++ message ++ "\"}}")
+                                |> Expect.equal True
+                )
+                [ "Maximum number of ports exceeded"
+                , "Maximum number of floating IPs exceeded"
+                , "Maximum number of security groups or rules exceeded"
+                , "Maximum number of metadata items exceeds 128"
+                ]
+            )
+        , test "a message that only mentions a maximum number further on" <|
+            \_ ->
+                OSError.isQuotaError
+                    """{"badRequest": {"code": 400, "message": "Exceeded maximum number of retries."}}"""
+                    |> Expect.equal False
         , test "Nova refusing an image-backed server on a zero-disk flavor" <|
             \_ ->
                 OSError.isQuotaError

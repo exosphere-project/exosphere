@@ -41,11 +41,19 @@ synchronousErrorJsonDecoder =
             )
 
 
-{-| Whether an OpenStack API error response is about a quota, e.g. Nova's "Quota exceeded for cores".
+{-| Whether an OpenStack API error response is about a quota, e.g. Nova's "Quota exceeded for cores", or one of
+Nova's other `OverQuota` errors, whose messages start "Maximum number of", e.g. "Maximum number of ports exceeded".
 -}
 isQuotaError : String -> Bool
 isQuotaError responseBody =
     String.contains "quota" (String.toLower responseBody)
+        || (case Decode.decodeString synchronousErrorJsonDecoder responseBody of
+                Ok { message } ->
+                    String.startsWith "Maximum number of" message
+
+                Err _ ->
+                    False
+           )
 
 
 {-| Whether Neutron refused a floating IP because no router connects the port's subnet to the external network:
