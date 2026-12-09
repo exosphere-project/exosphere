@@ -2,6 +2,7 @@ module Tests.Helpers.Helpers exposing (automaticFloatingIpOptionSuite, hostnameS
 
 import Expect
 import Helpers.Helpers as Helpers
+import Http
 import OpenStack.Types as OSTypes
 import Test exposing (Test, describe, test)
 import Types.HelperTypes
@@ -189,30 +190,52 @@ sharedExternalNetworkOptionsSuite =
             , isExternal = True
             , isShared = True
             }
+
+        -- What Neutron answers when the cloud has no default external network to auto-allocate from
+        noAutoAllocation =
+            { error = Http.BadStatus 409, body = "" }
     in
     describe "Falling back to a shared external network when the project has no network of its own"
         [ test "one shared external network is selected automatically" <|
             \_ ->
-                Helpers.sharedExternalNetworkOptions [ extNet ]
+                Helpers.sharedExternalNetworkOptions noAutoAllocation [ extNet ]
                     |> Expect.equal (AutoSelectedNetwork "ext-net-uuid")
+        , describe "only when Neutron said auto-allocation isn't available"
+            (List.map
+                (\( description, error, expected ) ->
+                    test description <|
+                        \_ ->
+                            Helpers.sharedExternalNetworkOptions { error = error, body = "" } [ extNet ]
+                                |> Expect.equal expected
+                )
+                [ ( "a 400 falls back", Http.BadStatus 400, AutoSelectedNetwork "ext-net-uuid" )
+                , ( "a 404 falls back", Http.BadStatus 404, AutoSelectedNetwork "ext-net-uuid" )
+                , ( "a 409 falls back", Http.BadStatus 409, AutoSelectedNetwork "ext-net-uuid" )
+                , ( "a 401 doesn't", Http.BadStatus 401, NoneAvailable )
+                , ( "a 500 doesn't", Http.BadStatus 500, NoneAvailable )
+                , ( "a 503 doesn't", Http.BadStatus 503, NoneAvailable )
+                , ( "a network error doesn't", Http.NetworkError, NoneAvailable )
+                , ( "a timeout doesn't", Http.Timeout, NoneAvailable )
+                ]
+            )
         , test "several shared external networks need a manual choice" <|
             \_ ->
-                Helpers.sharedExternalNetworkOptions [ extNet, { extNet | uuid = "other-net-uuid", name = "Other-Net" } ]
+                Helpers.sharedExternalNetworkOptions noAutoAllocation [ extNet, { extNet | uuid = "other-net-uuid", name = "Other-Net" } ]
                     |> Expect.equal ManualNetworkSelection
         , test "an external network that is not shared is not used" <|
             \_ ->
-                Helpers.sharedExternalNetworkOptions [ { extNet | isShared = False } ]
+                Helpers.sharedExternalNetworkOptions noAutoAllocation [ { extNet | isShared = False } ]
                     |> Expect.equal NoneAvailable
         , test "a shared external network that is not active is not used" <|
             \_ ->
-                Helpers.sharedExternalNetworkOptions [ { extNet | status = "DOWN" } ]
+                Helpers.sharedExternalNetworkOptions noAutoAllocation [ { extNet | status = "DOWN" } ]
                     |> Expect.equal NoneAvailable
         , test "a shared external network that is administratively down is not used" <|
             \_ ->
-                Helpers.sharedExternalNetworkOptions [ { extNet | adminStateUp = False } ]
+                Helpers.sharedExternalNetworkOptions noAutoAllocation [ { extNet | adminStateUp = False } ]
                     |> Expect.equal NoneAvailable
         , test "no networks at all leaves none available" <|
             \_ ->
-                Helpers.sharedExternalNetworkOptions []
+                Helpers.sharedExternalNetworkOptions noAutoAllocation []
                     |> Expect.equal NoneAvailable
         ]

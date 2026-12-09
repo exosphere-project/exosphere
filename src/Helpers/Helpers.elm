@@ -548,7 +548,7 @@ newServerNetworkOptions project =
             -- We haven't gotten auto-allocated network yet, say "loading" anyway
             NetworksLoading
 
-        ( RDPP.DontHave, RDPP.NotLoading (Just _) ) ->
+        ( RDPP.DontHave, RDPP.NotLoading (Just ( autoAllocationError, _ )) ) ->
             -- auto-allocation API call failed, so look through list of networks
             let
                 projectNets =
@@ -584,7 +584,7 @@ newServerNetworkOptions project =
                                     NetworksLoading
 
                                 ( RDPP.NotLoading _, [] ) ->
-                                    sharedExternalNetworkOptions (RDPP.withDefault [] project.networks)
+                                    sharedExternalNetworkOptions autoAllocationError (RDPP.withDefault [] project.networks)
 
                                 ( RDPP.NotLoading _, _ :: _ ) ->
                                     ManualNetworkSelection
@@ -594,23 +594,40 @@ newServerNetworkOptions project =
 
 {-| Last resort when a project has no network of its own: a network that is both external and shared.
 
-Some clouds, like OVH, attach instances directly to such a network and give them public addresses.
+Some clouds, like OVH, attach instances directly to such a network and give them public addresses. It is used
+only when Neutron answered the auto-allocation request by saying auto-allocation isn't available here, so a
+transient failure never puts a new instance on a cloud's public network.
 
 -}
-sharedExternalNetworkOptions : List OSTypes.Network -> NewServerNetworkOptions
-sharedExternalNetworkOptions networks =
-    case
-        networks
-            |> List.filter (\n -> n.status == "ACTIVE" && n.adminStateUp && n.isExternal && n.isShared)
-    of
-        [] ->
-            NoneAvailable
+sharedExternalNetworkOptions : Types.Error.HttpErrorWithBody -> List OSTypes.Network -> NewServerNetworkOptions
+sharedExternalNetworkOptions autoAllocationError networks =
+    if autoAllocationUnavailable autoAllocationError then
+        case
+            networks
+                |> List.filter (\n -> n.status == "ACTIVE" && n.adminStateUp && n.isExternal && n.isShared)
+        of
+            [] ->
+                NoneAvailable
 
-        [ network ] ->
-            AutoSelectedNetwork network.uuid
+            [ network ] ->
+                AutoSelectedNetwork network.uuid
 
-        _ :: _ :: _ ->
-            ManualNetworkSelection
+            _ :: _ :: _ ->
+                ManualNetworkSelection
+
+    else
+        NoneAvailable
+
+
+{-| Whether Neutron's answer to an auto-allocation request means auto-allocation isn't available on this cloud.
+Neutron's auto-allocation service (neutron/services/auto\_allocate/) answers 409 when the cloud has no default
+external network or can't build the topology (`AutoAllocationFailure` is a `Conflict`), 404 when policy hides
+the topology, and 400 for a field it doesn't recognise. A cloud without the extension has no such URL, which
+also answers 404. A 5xx, a network error or a timeout says nothing about the cloud, so it doesn't count.
+-}
+autoAllocationUnavailable : Types.Error.HttpErrorWithBody -> Bool
+autoAllocationUnavailable { error } =
+    List.member error [ Http.BadStatus 400, Http.BadStatus 404, Http.BadStatus 409 ]
 
 
 customWorkflowPropsDecoder : Decode.Decoder CustomWorkflowSource
