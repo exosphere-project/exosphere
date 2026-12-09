@@ -351,6 +351,11 @@ automaticFloatingIpOption projectPorts fixedIps =
                 |> List.filter (\( ip, _ ) -> ipv4AddressInRfc1918Space ip == Ok HelperTypes.PublicNonRfc1918Space)
                 |> List.map Tuple.second
 
+        -- Any router interface on the network counts, but Neutron needs one on the address's own IPv4 subnet
+        -- (`get_router_for_floatingip` in neutron/db/l3_db.py). On a network whose router serves only another
+        -- subnet, Neutron refuses the floating IP with ExternalGatewayForFloatingIPNotFound, and Automatic then
+        -- settles on no floating IP. Matching by subnet would be exact, but on Infomaniak the only router port the
+        -- project sees is on the network's IPv6 subnet, so it would miss the network this check was made for.
         hasRouterInterface network =
             List.any
                 (\port_ ->
