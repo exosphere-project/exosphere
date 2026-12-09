@@ -15,6 +15,7 @@ module OpenStack.SecurityGroupRule exposing
     , buildRuleSshIPv6
     , buildRuleTcpEgress
     , buildRuleTcpIngress
+    , canonicalProtocol
     , compareSecurityGroupRuleLists
     , compareSecurityGroupRuleListsIgnoringDescription
     , decodeDirection
@@ -141,6 +142,8 @@ effectKey rule =
     }
 
 
+{-| A protocol as Neutron reads it on a rule with the given ethertype: a protocol number as the protocol's name, and ICMP on an IPv6 rule as ICMPv6.
+-}
 canonicalProtocol : SecurityGroupRuleEthertype -> SecurityGroupRuleProtocol -> SecurityGroupRuleProtocol
 canonicalProtocol ethertype protocol =
     case ( ethertype, protocol ) of
