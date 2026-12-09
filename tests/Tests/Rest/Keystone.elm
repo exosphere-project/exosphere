@@ -79,6 +79,16 @@ keystoneUrlSuite =
                 [ "mycloud.example", "mycloud.example/v3", "https://auth.cloud.ovh.us/", "https://api.pub1.infomaniak.cloud/identity", "https://js2.jetstream-cloud.org:5000/identity/v3" ]
                     |> List.map State.Auth.authUrlWithPortAndVersion
                     |> Expect.equal [ "https://mycloud.example:5000/v3", "https://mycloud.example:5000/v3", "https://auth.cloud.ovh.us/v3", "https://api.pub1.infomaniak.cloud/identity", "https://js2.jetstream-cloud.org:5000/identity/v3" ]
+        , test "an http:// URL keeps its protocol, and a bare host keeps a port it gives" <|
+            \_ ->
+                [ "http://devstack.example/identity", "http://devstack.example", "mycloud.example:8443" ]
+                    |> List.map State.Auth.authUrlWithPortAndVersion
+                    |> Expect.equal [ "http://devstack.example/identity", "http://devstack.example/v3", "https://mycloud.example:8443/v3" ]
+        , test "a Keystone catalog URL keeps its path prefix when /v3 is added" <|
+            \_ ->
+                [ "https://keystone.example/identity", "https://keystone.example/identity/", "https://keystone.example:5000/identity/v3", "https://keystone.example" ]
+                    |> List.map Rest.Helpers.keystoneUrlWithVersion
+                    |> Expect.equal [ "https://keystone.example/identity/v3", "https://keystone.example/identity/v3", "https://keystone.example:5000/identity/v3", "https://keystone.example/v3" ]
         , test "a login that misses Keystone at a URL without a port retries on port 5000" <|
             \_ ->
                 [ ( "https://mycloud.example/v3", Http.NetworkError )
@@ -88,6 +98,24 @@ keystoneUrlSuite =
                 ]
                     |> List.map (\( authUrl, httpError ) -> Keystone.retryOnPort5000 authUrl (Err { error = httpError, body = "" }))
                     |> Expect.equal [ Just "https://mycloud.example:5000/v3", Just "https://mycloud.example:5000/v3", Nothing, Nothing ]
+        , test "a login that succeeds gets no retry" <|
+            \_ ->
+                Keystone.retryOnPort5000 "https://mycloud.example/v3" (Ok ())
+                    |> Expect.equal Nothing
+        , test "through the CORS proxy, the first attempt goes to port 443 and the retry to port 5000" <|
+            \_ ->
+                let
+                    authUrl =
+                        "https://mycloud.example/identity"
+                in
+                [ Just authUrl
+                , Keystone.retryOnPort5000 authUrl (Err { error = Http.NetworkError, body = "" })
+                ]
+                    |> List.map (Maybe.map (Rest.Helpers.proxyifyRequest "https://proxy.example/proxy"))
+                    |> Expect.equal
+                        [ Just ( "https://proxy.example/proxy/identity", [ Http.header "exo-proxy-orig-host" "mycloud.example", Http.header "exo-proxy-orig-port" "443" ] )
+                        , Just ( "https://proxy.example/proxy/identity", [ Http.header "exo-proxy-orig-host" "mycloud.example", Http.header "exo-proxy-orig-port" "5000" ] )
+                        ]
         , test "a Keystone error ends the login on the original port" <|
             \_ ->
                 [ retryForResponse 404 """{"error":{"code":404,"title":"Not Found","message":"Could not find Application Credential."}}"""
