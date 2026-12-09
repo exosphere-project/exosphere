@@ -1276,18 +1276,7 @@ withRootDiskDefault project model =
                     case ( getSelectedFlavorMaybe model project.flavors, RDPP.toMaybe project.volumeQuota ) of
                         ( Just flavor, Just volumeQuota ) ->
                             if flavor.disk_root == 0 && canLaunchVolBacked (max 2 (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)) volumeQuota then
-                                let
-                                    sizeGb =
-                                        max defaultVolSizeGB (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)
-                                in
-                                Just <|
-                                    ValidNumericTextInput <|
-                                        case OSQuotas.volumeQuotaAvail volumeQuota |> Tuple.second of
-                                            OSTypes.Limit sizeGbAvail ->
-                                                min sizeGbAvail sizeGb
-
-                                            OSTypes.Unlimited ->
-                                                sizeGb
+                                Just <| ValidNumericTextInput (customDiskSizeDefaultGb project model volumeQuota)
 
                             else
                                 Nothing
@@ -1883,6 +1872,22 @@ defaultVolSizeGB =
     10
 
 
+{-| The custom disk size the form suggests: large enough for the image, within the volume capacity left.
+-}
+customDiskSizeDefaultGb : Project -> Model -> OSTypes.VolumeQuota -> Int
+customDiskSizeDefaultGb project model volumeQuota =
+    let
+        sizeGb =
+            max defaultVolSizeGB (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)
+    in
+    case OSQuotas.volumeQuotaAvail volumeQuota |> Tuple.second of
+        OSTypes.Limit sizeGbAvail ->
+            min sizeGbAvail sizeGb
+
+        OSTypes.Unlimited ->
+            sizeGb
+
+
 {-| The root disk size box, given the most GB the volume quota leaves and the size to suggest.
 -}
 rootDiskSizeInputParams : Maybe Int -> Maybe Int -> NumericTextInputParams
@@ -1959,7 +1964,7 @@ volBackedPrompt project context model volumeQuota flavor =
                         let
                             newVolSizeTextInput =
                                 if new then
-                                    Just <| ValidNumericTextInput defaultVolSizeGB
+                                    Just <| ValidNumericTextInput (customDiskSizeDefaultGb project model volumeQuota)
 
                                 else
                                     Nothing
