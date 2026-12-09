@@ -136,7 +136,8 @@ authUrlWithPortAndVersion authUrlStr =
             let
                 port_ =
                     if hasProtocol then
-                        -- A URL with a protocol, as openrc and clouds.yaml files give it, uses the protocol's default port
+                        -- A URL with a protocol, as openrc and clouds.yaml files give it, keeps its port. Without one it goes to the
+                        -- protocol's default port, or to 443 over HTTPS through the CORS proxy, even for an http:// URL
                         authUrl.port_
 
                     else

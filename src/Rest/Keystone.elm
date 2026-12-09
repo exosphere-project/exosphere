@@ -147,9 +147,6 @@ missedKeystone { error, body } =
         Http.NetworkError ->
             True
 
-        Http.Timeout ->
-            True
-
         Http.BadStatus status ->
             -- Keystone itself can return a 404 for a deleted application credential.
             case Decode.decodeString synchronousErrorJsonDecoder body of

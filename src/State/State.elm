@@ -1063,7 +1063,7 @@ processSharedMsg sharedMsg outerModel =
         RequestUnscopedToken openstackLoginUnscoped ->
             let
                 creds =
-                    -- Ensure auth URL includes port number and version
+                    -- A host typed without a protocol gets https and, if it gives no port, port 5000. A URL with no path gets "/v3"
                     { openstackLoginUnscoped
                         | authUrl =
                             State.Auth.authUrlWithPortAndVersion openstackLoginUnscoped.authUrl
