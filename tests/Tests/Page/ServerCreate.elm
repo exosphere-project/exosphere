@@ -109,9 +109,10 @@ formFieldsSuite =
                 [ ( "name", { untouchedForm | serverName = "web 1+é" } )
                 , ( "count", { untouchedForm | count = 3 } )
                 , ( "flavor", { untouchedForm | selectedFlavor = WithSelectedFlavor bigFlavor } )
-                , ( "volume size", { untouchedForm | volSizeTextInput = Just (ValidNumericTextInput 40), rootDiskChosen = True } )
-                , ( "an emptied volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput ""), rootDiskChosen = True } )
-                , ( "an invalid volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "4x"), rootDiskChosen = True } )
+                , ( "volume size", Page.ServerCreate.withRootDiskChoice (Just (ValidNumericTextInput 40)) untouchedForm )
+                , ( "an emptied volume size", Page.ServerCreate.withRootDiskChoice (Just (InvalidNumericTextInput "")) untouchedForm )
+                , ( "an invalid volume size", Page.ServerCreate.withRootDiskChoice (Just (InvalidNumericTextInput "4x")) untouchedForm )
+                , ( "the flavor's own root disk, chosen", Page.ServerCreate.withRootDiskChoice Nothing untouchedForm )
                 , ( "network", { untouchedForm | networkUuid = Just "net-1", showAdvancedOptions = True } )
                 , ( "no floating IP", { untouchedForm | floatingIpCreationOption = DoNotUseFloatingIp, showAdvancedOptions = True } )
                 , ( "a new floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp CreateNewFloatingIp Unknown, showAdvancedOptions = True } )
@@ -749,7 +750,7 @@ rootDiskDefaultSuite =
                 formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
                     |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
                     -- What `update` does when the user picks the image default
-                    |> (\m -> { m | volSizeTextInput = Nothing, rootDiskChosen = True })
+                    |> Page.ServerCreate.withRootDiskChoice Nothing
                     |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
                     |> .volSizeTextInput
                     |> Expect.equal Nothing
@@ -802,6 +803,38 @@ rootDiskDefaultSuite =
                     |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
                     |> .volSizeTextInput
                     |> Expect.equal (Just (ValidNumericTextInput 30))
+        , describe "a root disk choice the user makes survives a link, where the form chose a custom size"
+            (let
+                chosenThroughLink volSizeTextInput =
+                    let
+                        chosen =
+                            formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                                |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                                |> Page.ServerCreate.withRootDiskChoice volSizeTextInput
+                    in
+                    formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                        |> Page.ServerCreate.applyFormFields Nothing (Page.ServerCreate.formFields chosen)
+                        |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                        |> (\opened -> ( Page.ServerCreate.formFields chosen |> Dict.get "volume", opened.volSizeTextInput ))
+             in
+             [ test "the image default, written as none" <|
+                \() ->
+                    chosenThroughLink Nothing
+                        |> Expect.equal ( Just "none", Nothing )
+             , test "a custom size equal to the one the form chose" <|
+                \() ->
+                    chosenThroughLink (Just (ValidNumericTextInput 10))
+                        |> Expect.equal ( Just "10", Just (ValidNumericTextInput 10) )
+             ]
+            )
+        , test "a link's size equal to the one the form would choose stays in the page URL" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.applyFormFields Nothing (Dict.fromList [ ( "volume", "10" ) ])
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> Page.ServerCreate.formFields
+                    |> Dict.get "volume"
+                    |> Expect.equal (Just "10")
         ]
 
 

@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, floatingIpOptionForNetwork, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskDefault)
+module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, floatingIpOptionForNetwork, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskChoice, withRootDiskDefault)
 
 import Dict exposing (Dict)
 import Element
@@ -613,16 +613,22 @@ formFieldCodecs =
                                 BlankNumericTextInput ->
                                     ""
                         )
+                    -- No volume: the flavor's own root disk. An empty value is an emptied size box, as it always was.
+                    |> Maybe.withDefault "none"
+                    |> Just
       , decode =
             \_ value model ->
-                -- Read the size as the box reads a typed one, so an empty value blocks Create rather than
+                -- Read a size as the box reads a typed one, so an empty value blocks Create rather than
                 -- creating no volume. The volume quota is unknown here, so a size over it reads as valid,
                 -- but it still blocks Create: it leaves the quota room for no instances.
-                { model
-                    | volSizeTextInput =
+                withRootDiskChoice
+                    (if value == "none" then
+                        Nothing
+
+                     else
                         Just (NumericTextInput.validate (rootDiskSizeInputParams Nothing Nothing) value |> Tuple.first)
-                    , rootDiskChosen = True
-                }
+                    )
+                    model
       }
     , { key = "network"
       , encode = .networkUuid
@@ -983,7 +989,7 @@ updateForm msg { viewContext } project model =
                     )
 
         GotVolSizeTextInput maybeVolSizeInput ->
-            ( enforceQuotaCompliance viewContext project { model | volSizeTextInput = maybeVolSizeInput, rootDiskChosen = True }, Cmd.none, SharedMsg.NoOp )
+            ( enforceQuotaCompliance viewContext project (withRootDiskChoice maybeVolSizeInput model), Cmd.none, SharedMsg.NoOp )
 
         GotUserDataTemplate userData ->
             ( { model | userDataTemplate = userData }, Cmd.none, SharedMsg.NoOp )
@@ -1284,6 +1290,19 @@ withRootDiskDefault project model =
                         _ ->
                             Nothing
             }
+
+
+{-| Take a root disk option that the user or the page URL chose. The page URL keeps it even when it matches the
+size the form would choose, since that size moves with the image and the volume quota left, so a link without it
+could open with a different size.
+-}
+withRootDiskChoice : Maybe NumericTextInput -> Model -> Model
+withRootDiskChoice volSizeTextInput model =
+    { model
+        | volSizeTextInput = volSizeTextInput
+        , rootDiskChosen = True
+        , defaultFormFields = Dict.remove volumeFormFieldKey model.defaultFormFields
+    }
 
 
 view : View.Types.Context -> Project -> Time.Posix -> Model -> Element.Element Msg
