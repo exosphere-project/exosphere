@@ -23,6 +23,7 @@ requestUpdateSecurityGroupRulesSuite =
             , portRangeMax = Nothing
             , remoteIpPrefix = Nothing
             , remoteGroupUuid = Nothing
+            , remoteAddressGroupUuid = Nothing
             , description = Just "Legacy default SG rule for egress traffic"
             }
 

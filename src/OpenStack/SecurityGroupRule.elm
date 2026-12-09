@@ -58,6 +58,7 @@ type alias SecurityGroupRule =
     , portRangeMax : Maybe Int
     , remoteIpPrefix : Maybe String
     , remoteGroupUuid : Maybe SecurityGroupRuleUuid
+    , remoteAddressGroupUuid : Maybe String
     , description : Maybe String
     }
 
@@ -84,6 +85,7 @@ securityGroupRuleTemplateToRule { ethertype, direction, protocol, portRangeMin, 
     , portRangeMax = portRangeMax
     , remoteIpPrefix = remoteIpPrefix
     , remoteGroupUuid = remoteGroupUuid
+    , remoteAddressGroupUuid = Nothing
     , description = removeEmptiness description
     }
 
@@ -503,12 +505,18 @@ compareSecurityGroupRuleLists existingRules updatedRules =
 
 
 {-| Like `compareSecurityGroupRuleLists`, but rules that have the same impact are considered the same, whatever their descriptions.
+
+Unlike `matchRule`, this also compares remote address groups, as Neutron's own duplicate check does, so a rule restricted to an address group never counts as a template rule. `matchRule` leaves them out because the security group form doesn't keep them.
+
 -}
 compareSecurityGroupRuleListsIgnoringDescription : List SecurityGroupRule -> List SecurityGroupRule -> { extra : List SecurityGroupRule, missing : List SecurityGroupRule }
 compareSecurityGroupRuleListsIgnoringDescription existingRules updatedRules =
     let
+        sameImpact ruleA ruleB =
+            matchRule ruleA ruleB && ruleA.remoteAddressGroupUuid == ruleB.remoteAddressGroupUuid
+
         notIn rules rule =
-            not <| List.any (matchRule rule) rules
+            not <| List.any (sameImpact rule) rules
     in
     { extra = List.filter (notIn updatedRules) existingRules
     , missing = List.filter (notIn existingRules) updatedRules
@@ -918,4 +926,5 @@ securityGroupRuleDecoder =
         |> Pipeline.optional "port_range_max" (Decode.nullable Decode.int) Nothing
         |> Pipeline.optional "remote_ip_prefix" (Decode.nullable Decode.string) Nothing
         |> Pipeline.optional "remote_group_id" (Decode.nullable Decode.string) Nothing
+        |> Pipeline.optional "remote_address_group_id" (Decode.nullable Decode.string) Nothing
         |> Pipeline.optional "description" (Decode.nullable Decode.string) Nothing

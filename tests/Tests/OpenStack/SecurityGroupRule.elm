@@ -1,7 +1,8 @@
 module Tests.OpenStack.SecurityGroupRule exposing (securityGroupRuleSuite)
 
 import Expect
-import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, compareSecurityGroupRuleLists, compareSecurityGroupRuleListsIgnoringDescription, defaultRules, isRuleShadowed, matchRule, matchRuleAndDescription, remoteSubsumedBy, securityGroupRuleTemplateToRule, stringToSecurityGroupRuleProtocol)
+import Json.Decode as Decode
+import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, compareSecurityGroupRuleLists, compareSecurityGroupRuleListsIgnoringDescription, defaultRules, isRuleShadowed, matchRule, matchRuleAndDescription, remoteSubsumedBy, securityGroupRuleDecoder, securityGroupRuleTemplateToRule, stringToSecurityGroupRuleProtocol)
 import Test exposing (Test, describe, test)
 
 
@@ -18,6 +19,7 @@ securityGroupRuleSuite =
                 , portRangeMax = Just 22
                 , remoteIpPrefix = Nothing
                 , remoteGroupUuid = Nothing
+                , remoteAddressGroupUuid = Nothing
                 , description = Nothing
                 }
 
@@ -58,6 +60,7 @@ securityGroupRuleSuite =
                 , portRangeMax = Nothing
                 , remoteIpPrefix = Nothing
                 , remoteGroupUuid = Nothing
+                , remoteAddressGroupUuid = Nothing
                 , description = Nothing
                 }
 
@@ -233,6 +236,7 @@ securityGroupRuleSuite =
                 , portRangeMax = Nothing
                 , remoteIpPrefix = Nothing
                 , remoteGroupUuid = Nothing
+                , remoteAddressGroupUuid = Nothing
                 , description = Just "Legacy default SG rule for egress traffic"
                 }
 
@@ -265,6 +269,17 @@ securityGroupRuleSuite =
                 \_ ->
                     compareSecurityGroupRuleListsIgnoringDescription (httpIngress :: template) template
                         |> Expect.equal { extra = [ httpIngress ], missing = [] }
+            , test "An egress rule restricted to a remote address group doesn't count as the template's unrestricted egress rule" <|
+                \_ ->
+                    let
+                        restrictedEgressIPv4 =
+                            { neutronEgressIPv4 | remoteAddressGroupUuid = Just "6f2d9c1e-8b4a-4e7f-a3c5-0d1b2e3f4a5b" }
+                    in
+                    compareSecurityGroupRuleListsIgnoringDescription [ restrictedEgressIPv4, neutronEgressIPv6 ] template
+                        |> Expect.equal
+                            { extra = [ restrictedEgressIPv4 ]
+                            , missing = template |> List.filter (\rule -> not (rule.direction == Egress && rule.ethertype == Ipv6))
+                            }
             , test "Neutron's default egress rules are both extra and missing when descriptions count" <|
                 \_ ->
                     compareSecurityGroupRuleLists [ neutronEgressIPv4, neutronEgressIPv6 ] template
@@ -272,5 +287,29 @@ securityGroupRuleSuite =
                             { extra = [ neutronEgressIPv4, neutronEgressIPv6 ]
                             , missing = template
                             }
+            ]
+        , let
+            ruleJson remoteAddressGroupField =
+                """{"id": "3c0e45ff-adaf-4124-b083-bf390e5482ff", "ethertype": "IPv4", "direction": "egress", "protocol": null, "port_range_min": null, "port_range_max": null, "remote_ip_prefix": null, "remote_group_id": null, """
+                    ++ remoteAddressGroupField
+                    ++ """"description": ""}"""
+
+            decodeRemoteAddressGroup remoteAddressGroupField =
+                Decode.decodeString securityGroupRuleDecoder (ruleJson remoteAddressGroupField)
+                    |> Result.map .remoteAddressGroupUuid
+          in
+          describe "securityGroupRuleDecoder"
+            [ test "reads a rule's remote address group" <|
+                \_ ->
+                    decodeRemoteAddressGroup """"remote_address_group_id": "6f2d9c1e-8b4a-4e7f-a3c5-0d1b2e3f4a5b", """
+                        |> Expect.equal (Ok (Just "6f2d9c1e-8b4a-4e7f-a3c5-0d1b2e3f4a5b"))
+            , test "reads a null remote address group as none" <|
+                \_ ->
+                    decodeRemoteAddressGroup """"remote_address_group_id": null, """
+                        |> Expect.equal (Ok Nothing)
+            , test "reads a rule from older Neutron, which has no remote address group field" <|
+                \_ ->
+                    decodeRemoteAddressGroup ""
+                        |> Expect.equal (Ok Nothing)
             ]
         ]
