@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskDefault)
+module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, floatingIpOptionForNetwork, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskDefault)
 
 import Dict exposing (Dict)
 import Element
@@ -959,10 +959,13 @@ updateForm msg { viewContext } project model =
                 -- still unchecked when Create is pressed is treated as one the project does not offer.
                 checkedModel =
                     withOfferedFloatingIp (offeredFloatingIpUuids project) { model | createServerAttempted = True }
+
+                requestedModel =
+                    { checkedModel | floatingIpCreationOption = floatingIpOptionForNetwork project netUuid checkedModel.floatingIpCreationOption }
             in
             ( checkedModel
             , Cmd.none
-            , SharedMsg.ProjectMsg (GetterSetters.projectIdentifier project) (SharedMsg.RequestCreateServer checkedModel netUuid flavorId)
+            , SharedMsg.ProjectMsg (GetterSetters.projectIdentifier project) (SharedMsg.RequestCreateServer requestedModel netUuid flavorId)
             )
 
         GotFlavorId flavorId ->
@@ -1749,6 +1752,7 @@ view context project currentTime model =
                             , userDataInput context model
                             ]
                        )
+            , externalNetworkNotice context project model
             , renderNetworkGuidance
             , securityGroupCollisionWarning context project
             , Element.row
@@ -2672,6 +2676,76 @@ skipOperatingSystemUpdatesPicker context model =
         ]
 
 
+{-| The network, if it is external (`router:external`). An instance on such a network gets a public address
+on it directly, so it can be reached from the internet, and a floating IP doesn't apply.
+-}
+externalNetwork : Project -> Maybe OSTypes.NetworkUuid -> Maybe OSTypes.Network
+externalNetwork project maybeNetworkUuid =
+    maybeNetworkUuid
+        |> Maybe.andThen
+            (\networkUuid ->
+                RDPP.withDefault [] project.networks
+                    |> List.filter (\network -> network.uuid == networkUuid && network.isExternal)
+                    |> List.head
+            )
+
+
+{-| The floating IP option Create asks for on the given network: none on an external network, whatever the
+form holds, since the instance gets a public address on it directly.
+-}
+floatingIpOptionForNetwork : Project -> OSTypes.NetworkUuid -> FloatingIpOption -> FloatingIpOption
+floatingIpOptionForNetwork project networkUuid floatingIpOption =
+    case externalNetwork project (Just networkUuid) of
+        Just _ ->
+            DoNotUseFloatingIp
+
+        Nothing ->
+            floatingIpOption
+
+
+floatingIpDoesNotApplyText : View.Types.Context -> String
+floatingIpDoesNotApplyText context =
+    String.join " "
+        [ Helpers.String.capitalizeWord (Helpers.String.indefiniteArticle context.localization.floatingIpAddress)
+        , context.localization.floatingIpAddress
+        , "doesn't apply on this network."
+        ]
+
+
+{-| Say when the chosen network is external, whether Exosphere or the user chose it. It shows outside the
+advanced options, where the network and floating IP pickers are, so the user sees it before creating.
+-}
+externalNetworkNotice : View.Types.Context -> Project -> Model -> Element.Element Msg
+externalNetworkNotice context project model =
+    case externalNetwork project model.networkUuid of
+        Just network ->
+            Alert.alert []
+                context.palette
+                { state = Alert.Info
+                , showIcon = True
+                , showContainer = True
+                , content =
+                    Element.paragraph []
+                        [ Element.text <|
+                            String.concat
+                                [ "The "
+                                , context.localization.virtualComputer
+                                , " gets "
+                                , Helpers.String.indefiniteArticle context.localization.publiclyRoutableIpAddress
+                                , " "
+                                , context.localization.publiclyRoutableIpAddress
+                                , " directly on the network "
+                                , VH.resourceName (Just network.name) network.uuid
+                                , ", so it can be reached from the internet. "
+                                , floatingIpDoesNotApplyText context
+                                ]
+                        ]
+                }
+
+        Nothing ->
+            Element.none
+
+
 networkPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 networkPicker context project model =
     let
@@ -2750,6 +2824,21 @@ networkPicker context project model =
 
 floatingIpPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 floatingIpPicker context project model =
+    case externalNetwork project model.networkUuid of
+        Just _ ->
+            Element.column
+                [ Element.spacing spacer.px12 ]
+                [ Text.strong <|
+                    Helpers.String.toTitleCase context.localization.floatingIpAddress
+                , Element.paragraph [] [ Element.text (floatingIpDoesNotApplyText context) ]
+                ]
+
+        Nothing ->
+            floatingIpOptionPicker context project model
+
+
+floatingIpOptionPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
+floatingIpOptionPicker context project model =
     let
         optionPicker =
             let

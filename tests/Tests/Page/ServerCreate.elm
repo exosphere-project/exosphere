@@ -1,4 +1,4 @@
-module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, linkCopyMessageSuite, linkCopySuite, ownUrlSuite, rootDiskDefaultSuite, sharedLinkSuite)
+module Tests.Page.ServerCreate exposing (externalNetworkSuite, formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, linkCopyMessageSuite, linkCopySuite, ownUrlSuite, rootDiskDefaultSuite, sharedLinkSuite)
 
 import Dict
 import Expect
@@ -787,4 +787,41 @@ rootDiskDefaultSuite =
                     |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
                     |> .volSizeTextInput
                     |> Expect.equal (Just (ValidNumericTextInput 30))
+        ]
+
+
+network : OSTypes.NetworkUuid -> Bool -> OSTypes.Network
+network uuid isExternal =
+    { uuid = uuid
+    , name = uuid
+    , adminStateUp = True
+    , status = "ACTIVE"
+    , isExternal = isExternal
+    , isShared = True
+    }
+
+
+externalNetworkSuite : Test
+externalNetworkSuite =
+    let
+        projectWithNetworks =
+            let
+                project_ =
+                    project Nothing
+            in
+            { project_ | networks = haveData [ network "net-external" True, network "net-internal" False ] }
+    in
+    describe "Creating on an external network"
+        [ test "asks for no floating IP when the form holds Automatic" <|
+            \() ->
+                Page.ServerCreate.floatingIpOptionForNetwork projectWithNetworks "net-external" Automatic
+                    |> Expect.equal DoNotUseFloatingIp
+        , test "asks for no floating IP when the form asks for one" <|
+            \() ->
+                Page.ServerCreate.floatingIpOptionForNetwork projectWithNetworks "net-external" (UseFloatingIp CreateNewFloatingIp Unknown)
+                    |> Expect.equal DoNotUseFloatingIp
+        , test "keeps the form's floating IP option on a network that isn't external" <|
+            \() ->
+                Page.ServerCreate.floatingIpOptionForNetwork projectWithNetworks "net-internal" (UseFloatingIp CreateNewFloatingIp Unknown)
+                    |> Expect.equal (UseFloatingIp CreateNewFloatingIp Unknown)
         ]
