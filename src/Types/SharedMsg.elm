@@ -40,6 +40,7 @@ type SharedMsg
     | Logout
     | Batch (List SharedMsg)
     | RequestUnscopedToken OSTypes.OpenstackLogin
+    | RetryUnscopedToken OSTypes.OpenstackLogin HttpErrorWithBody
     | StartCredentialFileLoginChain (List Types.LoginIntent.LoginIntent)
     | ReceiveCredentialFileLoginToken Int Types.LoginIntent.LoginIntent (Result HttpErrorWithBody ( Http.Metadata, String ))
     | ReceiveProjectScopedToken OSTypes.KeystoneUrl (Maybe OSTypes.ApplicationCredential) (Maybe OSTypes.RegionId) HelperTypes.TokenRequestOrigin ( Http.Metadata, String )

@@ -3,6 +3,7 @@ module Rest.Keystone exposing
     , decodeUnscopedAuthToken
     , ec2CredentialDecoder
     , ec2CredentialsDecoder
+    , reportFirstMiss
     , requestAppCredential
     , requestCreateEc2Credential
     , requestCredentialFileLoginToken
@@ -49,8 +50,8 @@ import Url
 {- HTTP Requests -}
 
 
-requestUnscopedAuthToken : Maybe HelperTypes.Url -> OSTypes.OpenstackLogin -> Cmd SharedMsg
-requestUnscopedAuthToken maybeProxyUrl creds =
+requestUnscopedAuthToken : Maybe HelperTypes.Url -> Maybe HttpErrorWithBody -> OSTypes.OpenstackLogin -> Cmd SharedMsg
+requestUnscopedAuthToken maybeProxyUrl maybeFirstError creds =
     let
         requestBody =
             Encode.object
@@ -87,12 +88,12 @@ requestUnscopedAuthToken maybeProxyUrl creds =
                 (Just "Make sure your login credentials including password are correct!")
 
         resultMsg result =
-            case retryOnPort5000 creds.authUrl result of
-                Just url ->
-                    RequestUnscopedToken { creds | authUrl = url }
+            case ( result, retryOnPort5000 creds.authUrl result ) of
+                ( Err error, Just url ) ->
+                    RetryUnscopedToken { creds | authUrl = url } error
 
-                Nothing ->
-                    resultToMsgErrorBody errorContext (ReceiveUnscopedAuthToken creds.authUrl) result
+                _ ->
+                    resultToMsgErrorBody errorContext (ReceiveUnscopedAuthToken creds.authUrl) (reportFirstMiss maybeFirstError result)
     in
     requestAuthTokenHelper
         requestBody
@@ -119,6 +120,27 @@ retryOnPort5000 authUrl result =
             Nothing
 
 
+{-| When the port 5000 retry misses Keystone too, the first attempt's error, from the URL as given,
+is the one to report. An answer from Keystone on port 5000, like a wrong password, is reported as is.
+-}
+reportFirstMiss : Maybe HttpErrorWithBody -> Result HttpErrorWithBody a -> Result HttpErrorWithBody a
+reportFirstMiss maybeFirstError result =
+    case ( maybeFirstError, result ) of
+        ( Just firstError, Err retryError ) ->
+            if missedKeystone retryError then
+                Err firstError
+
+            else
+                result
+
+        _ ->
+            result
+
+
+{-| No answer at all, or a 404 or 5xx from something other than Keystone, like a web server's HTML
+404 page or the CORS proxy's 502 when nothing answers on the port. Keystone sends its own errors, a
+404 or 500 included, as JSON with an "error" object holding a code and a message.
+-}
 missedKeystone : HttpErrorWithBody -> Bool
 missedKeystone { error, body } =
     case error of
@@ -243,8 +265,8 @@ requestScopedAuthToken maybeProxyUrl origin maybeRegionId input =
         )
 
 
-requestCredentialFileLoginToken : Maybe HelperTypes.Url -> Int -> LoginIntent -> Cmd SharedMsg
-requestCredentialFileLoginToken maybeProxyUrl generation intent =
+requestCredentialFileLoginToken : Maybe HelperTypes.Url -> Int -> Maybe HttpErrorWithBody -> LoginIntent -> Cmd SharedMsg
+requestCredentialFileLoginToken maybeProxyUrl generation maybeFirstError intent =
     let
         requestBody =
             Encode.object
@@ -265,7 +287,7 @@ requestCredentialFileLoginToken maybeProxyUrl generation intent =
                   )
                 ]
     in
-    requestAuthTokenHelper requestBody intent.authUrl maybeProxyUrl (ReceiveCredentialFileLoginToken generation intent)
+    requestAuthTokenHelper requestBody intent.authUrl maybeProxyUrl (ReceiveCredentialFileLoginToken generation intent << reportFirstMiss maybeFirstError)
 
 
 requestAuthTokenHelper : Encode.Value -> HelperTypes.Url -> Maybe HelperTypes.Url -> (Result HttpErrorWithBody ( Http.Metadata, String ) -> SharedMsg) -> Cmd SharedMsg

@@ -100,4 +100,19 @@ keystoneUrlSuite =
                 , retryForResponse 502 "<html>Bad Gateway</html>"
                 ]
                     |> Expect.equal (List.repeat 2 (Just "https://mycloud.example:5000/identity/v3"))
+        , test "when the retry misses Keystone too, the first attempt's error is reported" <|
+            \_ ->
+                let
+                    firstError =
+                        { error = Http.BadStatus 404, body = "<html><h1>404 Not Found</h1></html>" }
+
+                    keystoneAnswer =
+                        { error = Http.BadStatus 401, body = """{"error": {"code": 401, "message": "The request you have made requires authentication.", "title": "Unauthorized"}}""" }
+                in
+                [ Keystone.reportFirstMiss (Just firstError) (Err { error = Http.NetworkError, body = "" })
+                , Keystone.reportFirstMiss (Just firstError) (Err keystoneAnswer)
+                , Keystone.reportFirstMiss Nothing (Err { error = Http.NetworkError, body = "" })
+                , Keystone.reportFirstMiss (Just firstError) (Ok ())
+                ]
+                    |> Expect.equal [ Err firstError, Err keystoneAnswer, Err { error = Http.NetworkError, body = "" }, Ok () ]
         ]

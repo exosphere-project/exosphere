@@ -1069,7 +1069,11 @@ processSharedMsg sharedMsg outerModel =
                             State.Auth.authUrlWithPortAndVersion openstackLoginUnscoped.authUrl
                     }
             in
-            ( outerModel, Rest.Keystone.requestUnscopedAuthToken sharedModel.cloudCorsProxyUrl creds )
+            ( outerModel, Rest.Keystone.requestUnscopedAuthToken sharedModel.cloudCorsProxyUrl Nothing creds )
+                |> mapToOuterMsg
+
+        RetryUnscopedToken creds firstError ->
+            ( outerModel, Rest.Keystone.requestUnscopedAuthToken sharedModel.cloudCorsProxyUrl (Just firstError) creds )
                 |> mapToOuterMsg
 
         StartCredentialFileLoginChain intents ->
@@ -1093,7 +1097,7 @@ processSharedMsg sharedMsg outerModel =
                                 , activeLoginIntent = Just correctedIntent
                             }
                       }
-                    , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl resetSharedModel.loginChainGeneration correctedIntent
+                    , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl resetSharedModel.loginChainGeneration Nothing correctedIntent
                         |> Cmd.map SharedMsg
                     )
 
@@ -1111,13 +1115,13 @@ processSharedMsg sharedMsg outerModel =
                         { outerModel | sharedModel = { sharedModel | activeLoginIntent = Nothing } }
                 in
                 case ( result, Rest.Keystone.retryOnPort5000 intent.authUrl result ) of
-                    ( _, Just retryUrl ) ->
+                    ( Err error, Just retryUrl ) ->
                         let
                             retryIntent =
                                 { intent | authUrl = retryUrl }
                         in
                         ( { outerModel | sharedModel = { sharedModel | activeLoginIntent = Just retryIntent } }
-                        , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl generation retryIntent
+                        , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl generation (Just error) retryIntent
                             |> Cmd.map SharedMsg
                         )
 
@@ -1141,7 +1145,7 @@ processSharedMsg sharedMsg outerModel =
                             |> mapToOuterModel modelWithoutActiveIntent
                             |> pipelineCmdOuterModelMsg startNextLoginIntent
 
-                    ( Ok response, Nothing ) ->
+                    ( Ok response, _ ) ->
                         processSharedMsg
                             (ReceiveProjectScopedToken
                                 intent.authUrl
@@ -5852,7 +5856,7 @@ startNextLoginIntent outerModel =
                         , activeLoginIntent = Just correctedIntent
                     }
               }
-            , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl sharedModel.loginChainGeneration correctedIntent
+            , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl sharedModel.loginChainGeneration Nothing correctedIntent
                 |> Cmd.map SharedMsg
             )
 
