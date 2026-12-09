@@ -2067,6 +2067,7 @@ processProjectSpecificMsg outerModel project msg =
             Rest.Glance.receiveImages sharedModel project images
                 |> mapToOuterMsg
                 |> mapToOuterModel outerModel
+                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavorsImagesOrVolumeQuota))
 
         ReceiveImageVisibilityChange imageUuid visibility ->
             let
@@ -2471,7 +2472,7 @@ processProjectSpecificMsg outerModel project msg =
                    )
                 |> mapToOuterMsg
                 |> mapToOuterModel outerModel
-                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavorsOrVolumeQuota))
+                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavorsImagesOrVolumeQuota))
 
         ReceiveKeypairs errorContext result ->
             case result of
@@ -4738,7 +4739,7 @@ processProjectSpecificMsg outerModel project msg =
                     in
                     ( GetterSetters.modelUpdateProject sharedModel newProject, Cmd.none )
                         |> mapToOuterModel outerModel
-                        |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg <| Page.ServerCreate.GotFlavorsOrVolumeQuota))
+                        |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavorsImagesOrVolumeQuota))
 
                 Err httpError ->
                     let

@@ -85,7 +85,7 @@ type Msg
     | GotVolSizeTextInput (Maybe NumericTextInput)
     | GotUserDataTemplate String
     | GotNetworks
-    | GotFlavorsOrVolumeQuota
+    | GotFlavorsImagesOrVolumeQuota
     | GotNetworkUuid (Maybe OSTypes.NetworkUuid)
     | GotAutoAllocatedNetwork OSTypes.NetworkUuid
     | GotShowAdvancedOptions Bool
@@ -1001,9 +1001,9 @@ updateForm msg { viewContext } project model =
             else
                 ( model, Cmd.none, SharedMsg.NoOp )
 
-        GotFlavorsOrVolumeQuota ->
-            -- SharedModel just updated with new flavors or volume quota, so a flavor the page URL asked for can be
-            -- found, and the root disk default, which depends on both, can be chosen.
+        GotFlavorsImagesOrVolumeQuota ->
+            -- SharedModel just updated with new flavors, images or volume quota, so a flavor the page URL asked for
+            -- can be found, and the root disk default, which depends on all three, can be chosen.
             let
                 withRequestedFlavor =
                     case ( model.requestedFlavorId, RDPP.toMaybe project.flavors ) of

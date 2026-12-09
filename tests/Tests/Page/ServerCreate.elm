@@ -773,6 +773,21 @@ rootDiskDefaultSuite =
                     |> Page.ServerCreate.withRootDiskDefault (project (Just 2))
                     |> .volSizeTextInput
                     |> Expect.equal Nothing
+        , test "the custom disk size grows to the image's minimum when the image arrives last" <|
+            \() ->
+                let
+                    withImages images =
+                        let
+                            project_ =
+                                project (Just 100)
+                        in
+                        { project_ | images = haveData images }
+                in
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (withImages [])
+                    |> Page.ServerCreate.withRootDiskDefault (withImages [ { image | minDiskGB = Just 30 } ])
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 30))
         , test "the custom disk size the form picks stays out of the URL" <|
             \() ->
                 formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
