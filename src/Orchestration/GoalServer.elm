@@ -297,7 +297,7 @@ requestFloatingIp project server =
                                         network
                                         (Just ( port_, server.osProps.uuid ))
                                         Nothing
-                                        (server.exoProps.floatingIpCreationOption == Automatic)
+                                        (Helpers.automaticFloatingIpChosen server.osProps.details)
 
                                 UseExistingFloatingIp ipUuid ->
                                     Rest.Neutron.requestAssignFloatingIp project port_ ipUuid

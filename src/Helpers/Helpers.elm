@@ -1,9 +1,11 @@
 module Helpers.Helpers exposing
     ( alwaysRegex
     , appVersionUpdateBanner
+    , automaticFloatingIpChosen
     , automaticFloatingIpOption
     , currentAppVersion
     , decodeFloatingIpOption
+    , floatingIpRefusalSettlesAutomatic
     , getNewFloatingIpOption
     , hiddenActionContexts
     , httpErrorToString
@@ -46,6 +48,7 @@ import Json.Decode as Decode
 import Json.Encode
 import List.Extra
 import Maybe.Extra
+import OpenStack.Error
 import OpenStack.Types as OSTypes
 import Parser exposing ((|.))
 import Regex
@@ -387,6 +390,28 @@ automaticFloatingIpOption projectPorts fixedIps =
 
     else
         UseFloatingIp CreateNewFloatingIp Attemptable
+
+
+{-| Whether the user chose the Automatic floating IP option for a server, as its `exoFloatingIpOption` metadata records
+it. The option in the model can't tell: polling the server resolves Automatic once its ports and networks load, which
+can happen before Exosphere asks Neutron for the floating IP.
+-}
+automaticFloatingIpChosen : OSTypes.ServerDetails -> Bool
+automaticFloatingIpChosen serverDetails =
+    decodeFloatingIpOption serverDetails == Automatic
+
+
+{-| Whether Neutron's refusal of a floating IP that Automatic asked for settles Automatic on none, logged instead of
+shown. Only when Neutron found no router from the port's subnet to the external network, and the server has a public
+IPv4 address, which Automatic otherwise takes as reachable without a floating IP. A server with only private addresses
+keeps the error: a router may connect its subnet to another external network than the one Exosphere picked, and without
+a floating IP nobody can reach it.
+-}
+floatingIpRefusalSettlesAutomatic : Bool -> List OSTypes.IpAddressValue -> Types.Error.HttpErrorWithBody -> Bool
+floatingIpRefusalSettlesAutomatic byAutomatic fixedIps httpError =
+    byAutomatic
+        && OpenStack.Error.isExternalGatewayForFloatingIpNotFound httpError
+        && List.any (\ip -> ipv4AddressInRfc1918Space ip == Ok HelperTypes.PublicNonRfc1918Space) fixedIps
 
 
 ipv4AddressInRfc1918Space : OSTypes.IpAddressValue -> Result String HelperTypes.IPv4AddressPublicRoutability

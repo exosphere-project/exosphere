@@ -1,10 +1,11 @@
-module Tests.Helpers.Helpers exposing (automaticFloatingIpOptionSuite, hostnameSuite, ipv4AddressInRfc1918SpaceSuite, sharedExternalNetworkOptionsSuite, stringIsUuidOrDefaultSuite)
+module Tests.Helpers.Helpers exposing (automaticFloatingIpOptionSuite, floatingIpRefusalSuite, hostnameSuite, ipv4AddressInRfc1918SpaceSuite, sharedExternalNetworkOptionsSuite, stringIsUuidOrDefaultSuite)
 
 import Expect
 import Helpers.Helpers as Helpers
 import Http
 import OpenStack.Types as OSTypes
 import Test exposing (Test, describe, test)
+import Time
 import Types.HelperTypes
     exposing
         ( FloatingIpAssignmentStatus(..)
@@ -157,6 +158,60 @@ automaticFloatingIpOptionSuite =
             \_ ->
                 Helpers.automaticFloatingIpOption [] [ ( "89.47.49.98", Nothing ) ]
                     |> Expect.equal Automatic
+        ]
+
+
+floatingIpRefusalSuite : Test
+floatingIpRefusalSuite =
+    let
+        details : String -> OSTypes.ServerDetails
+        details floatingIpOption =
+            { openstackStatus = OSTypes.ServerActive
+            , created = Time.millisToPosix 0
+            , powerState = OSTypes.PowerRunning
+            , imageUuid = "image-uuid"
+            , flavorId = "flavor-id"
+            , keypairName = Nothing
+            , metadata = [ { key = "exoFloatingIpOption", value = floatingIpOption } ]
+            , userUuid = "user-uuid"
+            , volumesAttached = []
+            , tags = []
+            , lockStatus = OSTypes.ServerUnlocked
+            , fault = Nothing
+            , taskState = Nothing
+            , taskStateReported = True
+            }
+
+        noRouterForSubnet =
+            { error = Http.BadStatus 404
+            , body = """{"NeutronError": {"type": "ExternalGatewayForFloatingIPNotFound", "message": "External network ext-net-uuid is not reachable from subnet subnet-uuid.  Therefore, cannot associate Port port-uuid with a Floating IP.", "detail": ""}}"""
+            }
+    in
+    describe "Settling Automatic on no floating IP when Neutron refuses one"
+        [ test "a request is Automatic's when the server's metadata says the user chose Automatic" <|
+            \_ ->
+                Helpers.automaticFloatingIpChosen (details "automatic")
+                    |> Expect.equal True
+        , test "a request is not Automatic's when the user chose a floating IP at create" <|
+            \_ ->
+                Helpers.automaticFloatingIpChosen (details "useFloatingIp")
+                    |> Expect.equal False
+        , test "settles when the instance has a public address" <|
+            \_ ->
+                Helpers.floatingIpRefusalSettlesAutomatic True [ "89.47.49.98", "2001:db8::1" ] noRouterForSubnet
+                    |> Expect.equal True
+        , test "keeps the error when the instance has only private addresses" <|
+            \_ ->
+                Helpers.floatingIpRefusalSettlesAutomatic True [ "10.0.0.10", "2001:db8::1" ] noRouterForSubnet
+                    |> Expect.equal False
+        , test "keeps the error when the user asked for the floating IP" <|
+            \_ ->
+                Helpers.floatingIpRefusalSettlesAutomatic False [ "89.47.49.98" ] noRouterForSubnet
+                    |> Expect.equal False
+        , test "keeps any other error" <|
+            \_ ->
+                Helpers.floatingIpRefusalSettlesAutomatic True [ "89.47.49.98" ] { error = Http.BadStatus 409, body = "" }
+                    |> Expect.equal False
         ]
 
 

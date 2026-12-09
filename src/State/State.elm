@@ -5367,9 +5367,14 @@ processServerSpecificMsg outerModel project server serverMsgConstructor =
                         |> mapToOuterModel outerModel
 
                 Err httpErrorWithBody ->
-                    if byAutomatic && OpenStack.Error.isExternalGatewayForFloatingIpNotFound httpErrorWithBody then
-                        -- Neutron found no router from the instance's subnet to the external network, so Automatic's
-                        -- guess that the instance needs a floating IP was wrong. Settle on none, and only log the error.
+                    if
+                        Helpers.floatingIpRefusalSettlesAutomatic byAutomatic
+                            (GetterSetters.getServerPorts project server.osProps.uuid |> List.concatMap .fixedIps)
+                            httpErrorWithBody
+                    then
+                        -- Neutron found no router from the instance's subnet to the external network, and the instance
+                        -- has a public address, so Automatic's guess that it needs a floating IP was wrong. Settle on
+                        -- none, and only log the error.
                         let
                             oldExoProps =
                                 server.exoProps
