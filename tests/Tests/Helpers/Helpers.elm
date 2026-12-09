@@ -204,6 +204,16 @@ floatingIpRefusalSuite =
             \_ ->
                 Helpers.floatingIpRefusalSettlesAutomatic True [ "10.0.0.10", "2001:db8::1" ] noRouterForSubnet
                     |> Expect.equal False
+        , test "keeps the error when the instance's only IPv4 addresses are shared, link-local or loopback ones" <|
+            \_ ->
+                [ "100.64.0.10", "100.127.255.1", "169.254.1.1", "127.0.0.1" ]
+                    |> List.map (\ip -> Helpers.floatingIpRefusalSettlesAutomatic True [ ip ] noRouterForSubnet)
+                    |> Expect.equal [ False, False, False, False ]
+        , test "settles for a public address next to the shared address space" <|
+            \_ ->
+                [ "100.63.255.1", "100.128.0.1" ]
+                    |> List.map (\ip -> Helpers.floatingIpRefusalSettlesAutomatic True [ ip ] noRouterForSubnet)
+                    |> Expect.equal [ True, True ]
         , test "keeps the error when the user asked for the floating IP" <|
             \_ ->
                 Helpers.floatingIpRefusalSettlesAutomatic False [ "89.47.49.98" ] noRouterForSubnet

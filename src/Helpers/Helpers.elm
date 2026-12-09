@@ -411,7 +411,24 @@ floatingIpRefusalSettlesAutomatic : Bool -> List OSTypes.IpAddressValue -> Types
 floatingIpRefusalSettlesAutomatic byAutomatic fixedIps httpError =
     byAutomatic
         && OpenStack.Error.isExternalGatewayForFloatingIpNotFound httpError
-        && List.any (\ip -> ipv4AddressInRfc1918Space ip == Ok HelperTypes.PublicNonRfc1918Space) fixedIps
+        && List.any isGlobalIpv4Address fixedIps
+
+
+{-| An IPv4 address outside RFC 1918's private ranges and also outside the other ranges the internet doesn't route to:
+the shared address space for carrier-grade NAT (100.64.0.0/10, RFC 6598), link-local (169.254.0.0/16) and loopback
+(127.0.0.0/8).
+-}
+isGlobalIpv4Address : OSTypes.IpAddressValue -> Bool
+isGlobalIpv4Address ipValue =
+    case List.map String.toInt (String.split "." ipValue) of
+        [ Just octet1, Just octet2, Just _, Just _ ] ->
+            (ipv4AddressInRfc1918Space ipValue == Ok HelperTypes.PublicNonRfc1918Space)
+                && not (octet1 == 100 && 64 <= octet2 && octet2 <= 127)
+                && not (octet1 == 169 && octet2 == 254)
+                && (octet1 /= 127)
+
+        _ ->
+            False
 
 
 ipv4AddressInRfc1918Space : OSTypes.IpAddressValue -> Result String HelperTypes.IPv4AddressPublicRoutability
