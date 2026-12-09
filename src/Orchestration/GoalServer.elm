@@ -8,7 +8,7 @@ import OpenStack.ConsoleLog
 import OpenStack.DnsRecordSet
 import OpenStack.ServerVolumes
 import OpenStack.Types as OSTypes
-import Orchestration.Helpers exposing (applyStepToAllServers, pollIntervalToMs, pollRDPP, serverPollIntervalMs)
+import Orchestration.Helpers exposing (applyStepToAllServers, pollIntervalToMs, pollRDPP, serverIsNew, serverPollIntervalMs)
 import Orchestration.Types exposing (PollInterval(..))
 import Rest.Designate
 import Rest.Guacamole
@@ -807,21 +807,6 @@ stepServerGuacamoleAuth time maybeUserAppProxy project server =
 serverIsActiveEnough : Server -> Bool
 serverIsActiveEnough server =
     List.member server.osProps.details.openstackStatus [ OSTypes.ServerActive, OSTypes.ServerPassword, OSTypes.ServerRescue, OSTypes.ServerVerifyResize ]
-
-
-{-| Server is considered new if it was created in the last 5 minutes
--}
-serverIsNew : Server -> Time.Posix -> Bool
-serverIsNew server time =
-    let
-        fiveMinutesOfMillis =
-            5 * 60 * 1000
-
-        serverAgeMillis =
-            Time.posixToMillis time
-                - Time.posixToMillis server.osProps.details.created
-    in
-    serverAgeMillis < fiveMinutesOfMillis
 
 
 doNothing : Project -> ( Project, Cmd SharedMsg )
