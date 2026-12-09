@@ -872,6 +872,10 @@ externalNetworkSuite =
             \() ->
                 Page.ServerCreate.floatingIpOptionForNetwork projectWithNetworks "net-internal" (UseFloatingIp CreateNewFloatingIp Unknown)
                     |> Expect.equal (UseFloatingIp CreateNewFloatingIp Unknown)
+        , test "the notice says the address comes from the external network, and may not be public" <|
+            \() ->
+                Page.ServerCreate.externalNetworkNoticeText Types.Defaults.localization (network "net-external" True)
+                    |> Expect.equal "Instances on net-external get their IP address straight from this external network, so a floating IP address doesn't apply. If that address is public, they can be reached from the internet."
         , describe "Create waits for the project's networks before using a network a link chose"
             [ test "while they load" <|
                 \() ->

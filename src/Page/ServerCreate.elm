@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, awaitingNetworks, floatingIpOptionForNetwork, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskChoice, withRootDiskDefault)
+module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, awaitingNetworks, externalNetworkNoticeText, floatingIpOptionForNetwork, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskChoice, withRootDiskDefault)
 
 import Dict exposing (Dict)
 import Element
@@ -2718,8 +2718,8 @@ skipOperatingSystemUpdatesPicker context model =
         ]
 
 
-{-| The network, if it is external (`router:external`). An instance on such a network gets a public address
-on it directly, so it can be reached from the internet, and a floating IP doesn't apply.
+{-| The network, if it is external (`router:external`). An instance on such a network gets its address straight
+from it, so a floating IP doesn't apply. That address is often public, but some provider networks hand out private ones.
 -}
 externalNetwork : Project -> Maybe OSTypes.NetworkUuid -> Maybe OSTypes.Network
 externalNetwork project maybeNetworkUuid =
@@ -2733,7 +2733,7 @@ externalNetwork project maybeNetworkUuid =
 
 
 {-| The floating IP option Create asks for on the given network: none on an external network, whatever the
-form holds, since the instance gets a public address on it directly.
+form holds, since the instance gets its address straight from it.
 -}
 floatingIpOptionForNetwork : Project -> OSTypes.NetworkUuid -> FloatingIpOption -> FloatingIpOption
 floatingIpOptionForNetwork project networkUuid floatingIpOption =
@@ -2783,26 +2783,25 @@ externalNetworkNotice context project model =
                 { state = Alert.Info
                 , showIcon = True
                 , showContainer = True
-                , content =
-                    Element.paragraph []
-                        [ Element.text <|
-                            String.concat
-                                [ "The "
-                                , context.localization.virtualComputer
-                                , " gets "
-                                , Helpers.String.indefiniteArticle context.localization.publiclyRoutableIpAddress
-                                , " "
-                                , context.localization.publiclyRoutableIpAddress
-                                , " directly on the network "
-                                , VH.resourceName (Just network.name) network.uuid
-                                , ", so it can be reached from the internet. "
-                                , floatingIpDoesNotApplyText context
-                                ]
-                        ]
+                , content = Element.paragraph [] [ Element.text (externalNetworkNoticeText context.localization network) ]
                 }
 
         Nothing ->
             Element.none
+
+
+externalNetworkNoticeText : HelperTypes.Localization -> OSTypes.Network -> String
+externalNetworkNoticeText localization network =
+    String.concat
+        [ localization.virtualComputer |> Helpers.String.pluralize |> Helpers.String.capitalizeWord
+        , " on "
+        , VH.resourceName (Just network.name) network.uuid
+        , " get their IP address straight from this external network, so "
+        , Helpers.String.indefiniteArticle localization.floatingIpAddress
+        , " "
+        , localization.floatingIpAddress
+        , " doesn't apply. If that address is public, they can be reached from the internet."
+        ]
 
 
 networkPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
