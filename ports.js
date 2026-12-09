@@ -69,6 +69,10 @@ var flags = {
   epoch: Date.now(),
   themePreference: themePreference(themeDetector),
   timeZone: d.getTimezoneOffset(),
+  // Set by index.html, which a deployment may have replaced with its own.
+  oidcLoginToken: window.exosphereTakeOidcLoginToken
+    ? window.exosphereTakeOidcLoginToken()
+    : null,
 };
 
 const shim_config = window.__DEBUG__ ? { version: window.__VERSION__ } : {};
@@ -140,25 +144,14 @@ app.ports.setFavicon.subscribe((url) => {
   link.href = url;
 });
 
-// Note that this only does anything if an Exosphere environment is deployed with Matomo analytics. By default, it has no effect.
-app.ports.pushUrlAndTitleToMatomo.subscribe((args) => {
-  if (typeof _paq !== "undefined") {
-    // From https://developer.matomo.org/guides/spa-tracking
-    const currentUrl = args.newUrl;
-    _paq.push(["setReferrerUrl", currentUrl]);
-    _paq.push(["setCustomUrl", currentUrl]);
-    _paq.push(["setDocumentTitle", args.pageTitle]);
-
-    // remove all previously assigned custom variables, requires Matomo (formerly Piwik) 3.0.2
-    _paq.push(["deleteCustomVariables", "page"]);
-    _paq.push(["trackPageView"]);
-
-    // make Matomo aware of newly added content
-    const content = document.getElementById("content");
-    _paq.push(["MediaAnalytics::scanForMedia", content]);
-    _paq.push(["FormAnalytics::scanForForms", content]);
-    _paq.push(["trackContentImpressionsWithinNode", content]);
-  }
+// Exosphere reports each page view to whatever analytics a deployment's config.js loads, as an
+// "exosphere:pageview" event on window, declared in types.d.ts. Its URL & title are route templates
+// with identifiers replaced, so a tracker reports these in place of the page's own, which can name
+// projects & resources.
+app.ports.trackAnalyticsPageView.subscribe((pageView) => {
+  window.dispatchEvent(
+    new CustomEvent("exosphere:pageview", { detail: pageView })
+  );
 });
 
 // Notify app of OS color scheme changes, if we can

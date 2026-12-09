@@ -192,4 +192,13 @@ declare namespace Exosphere {
     bannersUrl: null | string;
     version?: null | string;
   };
+
+  type AnalyticsPageView = {
+    url: string;
+    title: string;
+  };
+}
+
+interface WindowEventMap {
+  "exosphere:pageview": CustomEvent<Exosphere.AnalyticsPageView>;
 }

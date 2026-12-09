@@ -4,15 +4,16 @@ Below are examples of how to integrate services like user analytics and in-app u
 
 (See [Configuration Options](./config-options.md#example-sentry-configuration) for integrating the Sentry application performance monitoring and error tracking software.)
 
-## Matomo Analytics (formerly Piwik)
+## Analytics
 
-[Matomo Analytics](https://matomo.org/) is a privacy-protecting alternative to Google Analytics with a self-hosted option for 100% data ownership.
+Exosphere reports each page view as an `exosphere:pageview` event on `window`, whose `detail` holds a `url` & a `title`. Both are route templates such as `/projects/:project/regions/IU/servers/:server`: identifiers are replaced by placeholders & the query string is dropped, so the event never carries project or resource IDs, resource names, folder paths or a login token. The page's own URL & title can carry identifiers & names, & its text names projects & resources. With the `index.html` Exosphere ships, no address or title holds a login token, & no link holds a credential secret: Exosphere takes an OpenID Connect login token out of the address before `config.js` runs, & builds credential files only when they are downloaded. A tracker's script still runs with Exosphere's full access to the page & to its browser storage, which holds login tokens & credential secrets, so load only trackers you trust & keep the features below turned off.
 
-If you wish to use Matomo Analytics with Exosphere, then:
+To use an analytics service with Exosphere, add its JavaScript tracking code to the bottom of your `config.js` file, then:
 
-1. [Install Matomo on-premise](https://matomo.org/faq/on-premise/installing-matomo/) (or subscribe to the [cloud-hosted option](https://matomo.org/)) and set up a site for Exosphere in Matomo
-2. [Get the JavaScript tracking code for your site](https://developer.matomo.org/guides/tracking-javascript-guide) (**Important**: only the code contained inside the `<script>` tag)
-3. Add this JavaScript code to the bottom of your `config.js` file
+1. Turn off the tracker's own page view tracking, including any tracking of browser history changes, & record a page view for each `exosphere:pageview` event instead, with the event's `url` & `title` in place of the page's own.
+2. Turn off automatic link, download & click tracking, & any feature that reads the page itself, such as element autocapture, dead click tracking, heatmaps & session replay. Link tracking reports the whole URL of a clicked link, including in-app links, whose URLs hold project & resource IDs, & the page's text names projects & resources.
+3. Strip the query string from any URL the tracker reports before the first event arrives, & report only the scheme & host of the page's referrer: when one Exosphere page opens another in a new tab, the referrer's path holds project & resource IDs.
+4. Register the listener in `config.js` itself. It runs before Exosphere starts, so the listener receives the first page view.
 
 Your `config.js` file should look something like this:
 
@@ -24,25 +25,12 @@ var config = {
   /* ... other config options ... */
 };
 
-/* Matomo tracking code */
-var _paq = (window._paq = window._paq || []);
-_paq.push(["trackPageView"]);
-_paq.push(["enableLinkTracking"]);
-(function () {
-  var u = "//{$MATOMO_URL}/";
-  _paq.push(["setTrackerUrl", u + "matomo.php"]);
-  _paq.push(["setSiteId", "{$IDSITE}"]);
-  var d = document,
-    g = d.createElement("script"),
-    s = d.getElementsByTagName("script")[0];
-  g.type = "text/javascript";
-  g.async = true;
-  g.src = u + "matomo.js";
-  s.parentNode.insertBefore(g, s);
-})();
+/* Analytics tracking code */
+window.addEventListener("exosphere:pageview", function (event) {
+  // Replace with your tracker's call that records a page view with a given URL & title.
+  yourTracker.trackPageView(event.detail.url, event.detail.title);
+});
 ```
-
-In your tracking code, `{$MATOMO_URL}` would be replaced by your Matomo URL and `{$IDSITE}` would be replaced by the id of the website you are tracking in Matomo.
 
 ## Chatwoot
 

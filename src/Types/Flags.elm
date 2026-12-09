@@ -72,6 +72,7 @@ type alias ConfigurationFlags =
     , epoch : Int
     , themePreference : Maybe String
     , timeZone : Int
+    , oidcLoginToken : Maybe String
     }
 
 
@@ -110,6 +111,7 @@ flagsDecoder =
         |> required "epoch" int
         |> required "themePreference" (maybe string)
         |> required "timeZone" int
+        |> optional "oidcLoginToken" (nullable string) Nothing
 
 
 themePalettesDecoder : Decoder ThemePalettes

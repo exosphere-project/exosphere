@@ -1,6 +1,5 @@
-module Helpers.Url exposing (buildProxyUrl, dataUrl, hostnameFromUrl, sameHost, textDataUrl)
+module Helpers.Url exposing (buildProxyUrl, hostnameFromUrl, sameHost)
 
-import Base64
 import Helpers.Cidr as Cidr
 import OpenStack.Types as OSTypes
 import Types.HelperTypes as HelperTypes
@@ -88,13 +87,3 @@ stripLeadingZeros group =
 
         _ ->
             group
-
-
-dataUrl : String -> String -> String
-dataUrl mimetype contents =
-    "data:" ++ mimetype ++ ";base64," ++ Base64.encode contents
-
-
-textDataUrl : String -> String
-textDataUrl =
-    dataUrl "text/plain;charset=utf-8"

@@ -599,6 +599,27 @@ fromUrl maybePathPrefix defaultRoute_ url =
         |> Maybe.withDefault defaultRoute_
 
 
+{-| The OpenID Connect redirector puts the token after "#" in the same `token=` form a query string
+uses. AppUrl decodes the whole fragment rather than each value, which a Keystone token, holding no
+`&`, survives.
+-}
+fragmentToken : AppUrl -> Maybe String
+fragmentToken appUrl =
+    appUrl.fragment
+        |> Maybe.withDefault ""
+        |> String.split "&"
+        |> List.filterMap
+            (\parameter ->
+                case String.split "=" parameter of
+                    "token" :: value ->
+                        Just (String.join "=" value)
+
+                    _ ->
+                        Nothing
+            )
+        |> List.head
+
+
 {-| `AppUrl.fromUrl` drops one trailing slash, and elm/url, which this router used before AppUrl,
 also accepted a second one (`/servers/s//`). Dropping one more empty segment keeps those links
 working.
@@ -679,7 +700,16 @@ parseRoute appUrl =
             Just LoginPicker
 
         [ "auth", "oidc-login" ] ->
-            Just (Maybe.withDefault PageNotFound (Maybe.map LoadingUnscopedProjects (query "token")))
+            -- index.html takes the token out of the address before Exosphere starts & passes it as a
+            -- flag, so this reads one only where a deployment replaced index.html or a browser kept an
+            -- older copy. Reloading the cleaned address, or going back to it, finds no token & goes to
+            -- the default route.
+            case query "token" of
+                Just token ->
+                    Just (LoadingUnscopedProjects token)
+
+                Nothing ->
+                    fragmentToken appUrl |> Maybe.map LoadingUnscopedProjects
 
         [ "selectprojectregions" ] ->
             Just

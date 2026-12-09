@@ -20,6 +20,7 @@ import Rest.ApiModelHelpers as ApiModelHelpers
 import Rest.AppVersion exposing (requestAppVersion)
 import Rest.Banner exposing (requestBanners)
 import Rest.Keystone
+import Route
 import Set
 import State.Auth
 import State.ViewState
@@ -365,7 +366,12 @@ initWithValidFlags flags cloudSpecificConfigs urlKey =
             }
 
         ( setViewModel, setViewCmd ) =
-            State.ViewState.navigateToPage (Tuple.first urlKey) outerModel
+            case flags.oidcLoginToken of
+                Just token ->
+                    State.ViewState.navigateToRoute (Route.LoadingUnscopedProjects token) outerModel
+
+                Nothing ->
+                    State.ViewState.navigateToPage (Tuple.first urlKey) outerModel
     in
     ( setViewModel
     , Cmd.batch [ Cmd.map SharedMsg requestResourcesCmd, setViewCmd ]

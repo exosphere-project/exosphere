@@ -4,13 +4,13 @@ port module Ports exposing
     , instantiateClipboardJs
     , logout
     , openNewWindow
-    , pushUrlAndTitleToMatomo
     , receiveLinkCopy
     , receiveWebLock
     , releaseWebLock
     , requestWebLock
     , setFavicon
     , setStorage
+    , trackAnalyticsPageView
     , updateNetworkConnectivity
     )
 
@@ -56,7 +56,7 @@ port logout : () -> Cmd msg
 port setFavicon : String -> Cmd msg
 
 
-port pushUrlAndTitleToMatomo : { newUrl : String, pageTitle : String } -> Cmd msg
+port trackAnalyticsPageView : { url : String, title : String } -> Cmd msg
 
 
 {-| Request a web lock to synchronise resource access.
