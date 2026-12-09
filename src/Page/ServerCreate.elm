@@ -2747,7 +2747,8 @@ floatingIpOptionForNetwork project networkUuid floatingIpOption =
 
 {-| Whether Create waits for the project's networks to load before it can use the network the form holds. A link can
 choose a network before they load, and only they say whether it is external, where the form shows a notice and Create
-asks for no floating IP. If they fail to load, Create doesn't wait, and the form can't show the notice.
+asks for no floating IP. Networks loaded earlier don't settle it if they lack the form's network and a refresh is under
+way, since the network may be new. If they fail to load, Create doesn't wait, and the form can't show the notice.
 -}
 awaitingNetworks : RDPP.RemoteDataPlusPlus error (List OSTypes.Network) -> Maybe OSTypes.NetworkUuid -> Bool
 awaitingNetworks networks networkUuid =
@@ -2757,6 +2758,9 @@ awaitingNetworks networks networkUuid =
 
         ( Just _, RDPP.DontHave, RDPP.NotLoading Nothing ) ->
             True
+
+        ( Just uuid, RDPP.DoHave loadedNetworks _, RDPP.Loading ) ->
+            not (List.any (\network_ -> network_.uuid == uuid) loadedNetworks)
 
         _ ->
             False

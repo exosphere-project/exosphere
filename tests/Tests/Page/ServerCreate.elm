@@ -885,6 +885,14 @@ externalNetworkSuite =
                 \() ->
                     Page.ServerCreate.awaitingNetworks RDPP.empty (Just "net-external")
                         |> Expect.equal True
+            , test "while a refresh is under way and the networks loaded earlier lack the link's network" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setLoading projectWithNetworks.networks) (Just "net-new")
+                        |> Expect.equal True
+            , test "but not while a refresh is under way and the networks loaded earlier have it" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setLoading projectWithNetworks.networks) (Just "net-external")
+                        |> Expect.equal False
             , test "but not once they load" <|
                 \() ->
                     Page.ServerCreate.awaitingNetworks projectWithNetworks.networks (Just "net-external")
