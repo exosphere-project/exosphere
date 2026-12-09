@@ -872,4 +872,26 @@ externalNetworkSuite =
             \() ->
                 Page.ServerCreate.floatingIpOptionForNetwork projectWithNetworks "net-internal" (UseFloatingIp CreateNewFloatingIp Unknown)
                     |> Expect.equal (UseFloatingIp CreateNewFloatingIp Unknown)
+        , describe "Create waits for the project's networks before using a network a link chose"
+            [ test "while they load" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setLoading RDPP.empty) (Just "net-external")
+                        |> Expect.equal True
+            , test "before they are asked for" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks RDPP.empty (Just "net-external")
+                        |> Expect.equal True
+            , test "but not once they load" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks projectWithNetworks.networks (Just "net-external")
+                        |> Expect.equal False
+            , test "nor after they fail to load" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setNotLoading (Just ( "error", Time.millisToPosix 0 )) RDPP.empty) (Just "net-external")
+                        |> Expect.equal False
+            , test "nor while the form holds no network" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setLoading RDPP.empty) Nothing
+                        |> Expect.equal False
+            ]
         ]

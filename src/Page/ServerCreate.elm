@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, floatingIpOptionForNetwork, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskChoice, withRootDiskDefault)
+module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, awaitingNetworks, floatingIpOptionForNetwork, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskChoice, withRootDiskDefault)
 
 import Dict exposing (Dict)
 import Element
@@ -1336,13 +1336,25 @@ view context project currentTime model =
                 Nothing ->
                     []
 
+        createAwaitsNetworks =
+            awaitingNetworks project.networks model.networkUuid
+
+        networksLoadingGuidance =
+            "Loading networks, please wait a moment."
+
         maybeNetworkGuidance =
             case Helpers.newServerNetworkOptions project of
                 NetworksLoading ->
-                    Just "Loading networks, please wait a moment."
+                    Just networksLoadingGuidance
 
                 AutoSelectedNetwork _ ->
-                    Nothing
+                    -- The network list may still be loading after the auto-allocated network arrives, and Create
+                    -- waits for it while the form holds a network
+                    if createAwaitsNetworks then
+                        Just networksLoadingGuidance
+
+                    else
+                        Nothing
 
                 ManualNetworkSelection ->
                     case model.networkUuid of
@@ -1444,9 +1456,14 @@ view context project currentTime model =
                         ( Nothing, False ) ->
                             case model.networkUuid of
                                 Just netUuid ->
-                                    ( Just <| GotCreateServerButtonPressed netUuid flavor.id
-                                    , Nothing
-                                    )
+                                    if createAwaitsNetworks then
+                                        -- The network guidance says the networks are loading
+                                        ( Nothing, Nothing )
+
+                                    else
+                                        ( Just <| GotCreateServerButtonPressed netUuid flavor.id
+                                        , Nothing
+                                        )
 
                                 _ ->
                                     let
@@ -2726,6 +2743,23 @@ floatingIpOptionForNetwork project networkUuid floatingIpOption =
 
         Nothing ->
             floatingIpOption
+
+
+{-| Whether Create waits for the project's networks to load before it can use the network the form holds. A link can
+choose a network before they load, and only they say whether it is external, where the form shows a notice and Create
+asks for no floating IP. If they fail to load, Create doesn't wait, and the form can't show the notice.
+-}
+awaitingNetworks : RDPP.RemoteDataPlusPlus error (List OSTypes.Network) -> Maybe OSTypes.NetworkUuid -> Bool
+awaitingNetworks networks networkUuid =
+    case ( networkUuid, networks.data, networks.refreshStatus ) of
+        ( Just _, RDPP.DontHave, RDPP.Loading ) ->
+            True
+
+        ( Just _, RDPP.DontHave, RDPP.NotLoading Nothing ) ->
+            True
+
+        _ ->
+            False
 
 
 floatingIpDoesNotApplyText : View.Types.Context -> String
