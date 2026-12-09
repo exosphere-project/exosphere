@@ -119,6 +119,10 @@ automaticFloatingIpOptionSuite =
             \_ ->
                 Helpers.automaticFloatingIpOption [] [ ( "10.0.0.10", Nothing ) ]
                     |> Expect.equal (UseFloatingIp CreateNewFloatingIp Attemptable)
+        , test "a private address on an external network gets none, as on a campus provider network" <|
+            \_ ->
+                Helpers.automaticFloatingIpOption [] [ ( "10.0.0.10", Just (network { isShared = True, isExternal = True }) ) ]
+                    |> Expect.equal DoNotUseFloatingIp
         , test "a public address on a shared network gets none" <|
             \_ ->
                 Helpers.automaticFloatingIpOption [] [ ( "149.165.150.10", Just (network { isShared = True, isExternal = False }) ) ]

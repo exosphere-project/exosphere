@@ -340,7 +340,7 @@ getNewFloatingIpOption project osServer floatingIpOption =
 
 {-| Decide the Automatic floating IP option from a server's fixed IPs, each with the network it is on if known, and the ports the project can see.
 
-A server with only private addresses gets a floating IP. A public address is assumed reachable as it is, so the server gets none, except on a network that is neither shared nor external and has a router interface port. That combination is assumed to mean the public-range subnet sits behind the project's router, as on Infomaniak's auto-allocated network, so the server gets one. When the router's interface port isn't visible to the project, for example on a router an admin owns, a public address gets no floating IP. While the network of a public address is unknown, keep waiting.
+A server with an address on an external network gets no floating IP, since Neutron can only attach one to a port behind a router, and an external network's subnet isn't expected to have one. Otherwise, a server with only private addresses gets a floating IP. A public address is assumed reachable as it is, so the server gets none, except on a network that is neither shared nor external and has a router interface port. That combination is assumed to mean the public-range subnet sits behind the project's router, as on Infomaniak's auto-allocated network, so the server gets one. When the router's interface port isn't visible to the project, for example on a router an admin owns, a public address gets no floating IP. While the network of a public address is unknown, keep waiting.
 
 -}
 automaticFloatingIpOption : List OSTypes.Port -> List ( OSTypes.IpAddressValue, Maybe OSTypes.Network ) -> FloatingIpOption
@@ -375,8 +375,11 @@ automaticFloatingIpOption projectPorts fixedIps =
 
                 Nothing ->
                     False
+
+        onExternalNetwork ( _, maybeNetwork ) =
+            Maybe.map .isExternal maybeNetwork == Just True
     in
-    if List.any reachableWithoutFloatingIp publicAddressNetworks then
+    if List.any onExternalNetwork fixedIps || List.any reachableWithoutFloatingIp publicAddressNetworks then
         DoNotUseFloatingIp
 
     else if List.member Nothing publicAddressNetworks then
