@@ -1275,7 +1275,7 @@ withRootDiskDefault project model =
                 | volSizeTextInput =
                     case ( getSelectedFlavorMaybe model project.flavors, RDPP.toMaybe project.volumeQuota ) of
                         ( Just flavor, Just volumeQuota ) ->
-                            if flavor.disk_root == 0 && canLaunchVolBacked project model volumeQuota then
+                            if flavor.disk_root == 0 && canLaunchVolBacked (max 2 (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)) volumeQuota then
                                 let
                                     sizeGb =
                                         max defaultVolSizeGB (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)
@@ -1895,10 +1895,10 @@ rootDiskSizeInputParams maxVal defaultVal =
     }
 
 
-{-| Whether the volume quota leaves room for a volume-backed root disk large enough for the image.
+{-| Whether the volume quota leaves room for a volume-backed root disk of at least the given size in GB.
 -}
-canLaunchVolBacked : Project -> Model -> OSTypes.VolumeQuota -> Bool
-canLaunchVolBacked project model volumeQuota =
+canLaunchVolBacked : Int -> OSTypes.VolumeQuota -> Bool
+canLaunchVolBacked minimumSizeGb volumeQuota =
     let
         ( volumeCountAvail, volumeSizeGbAvail ) =
             OSQuotas.volumeQuotaAvail volumeQuota
@@ -1914,7 +1914,7 @@ canLaunchVolBacked project model volumeQuota =
         canLaunchVolBackedSizeGb =
             case volumeSizeGbAvail of
                 OSTypes.Limit l ->
-                    l >= max 2 (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)
+                    l >= minimumSizeGb
 
                 OSTypes.Unlimited ->
                     True
@@ -1926,7 +1926,8 @@ volBackedPrompt : Project -> View.Types.Context -> Model -> OSTypes.VolumeQuota 
 volBackedPrompt project context model volumeQuota flavor =
     Element.column [ Element.spacing spacer.px12 ]
         [ Text.strong "Choose a root disk size"
-        , if canLaunchVolBacked project model volumeQuota then
+        , -- The size box's own minimum. A size too small for the image is left to `compareDiskSize` to report.
+          if canLaunchVolBacked 2 volumeQuota then
             let
                 flavorRootDiskSize =
                     flavor.disk_root
