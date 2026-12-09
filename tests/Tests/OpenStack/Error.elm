@@ -70,6 +70,11 @@ isQuotaErrorSuite =
                 , "Maximum number of metadata items exceeds 128"
                 ]
             )
+        , test "Nova's count of ports already over the quota" <|
+            \_ ->
+                OSError.isQuotaError
+                    """{"forbidden": {"code": 403, "message": "The number of defined ports: 12 is over the limit: 10"}}"""
+                    |> Expect.equal True
         , test "a message that only mentions a maximum number further on" <|
             \_ ->
                 OSError.isQuotaError

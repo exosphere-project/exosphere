@@ -41,8 +41,10 @@ synchronousErrorJsonDecoder =
             )
 
 
-{-| Whether an OpenStack API error response is about a quota, e.g. Nova's "Quota exceeded for cores", or one of
-Nova's other `OverQuota` errors, whose messages start "Maximum number of", e.g. "Maximum number of ports exceeded".
+{-| Whether an OpenStack API error response is about a quota, e.g. Nova's "Quota exceeded for cores", one of
+Nova's other `OverQuota` errors, whose messages start "Maximum number of", e.g. "Maximum number of ports exceeded",
+or Nova's count of the project's ports when they already exceed the quota, e.g. "The number of defined ports: 12 is
+over the limit: 10".
 -}
 isQuotaError : String -> Bool
 isQuotaError responseBody =
@@ -50,6 +52,9 @@ isQuotaError responseBody =
         || (case Decode.decodeString synchronousErrorJsonDecoder responseBody of
                 Ok { message } ->
                     String.startsWith "Maximum number of" message
+                        || (String.startsWith "The number of defined ports: " message
+                                && String.contains " is over the limit: " message
+                           )
 
                 Err _ ->
                     False
