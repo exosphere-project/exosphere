@@ -149,6 +149,7 @@ static_analysis:
     - npx elm-review
     - npm run js:format
     - npm run js:typecheck
+    - npm run js:test
   after_script:
     - mkdir -p home && rsync -a ~/.elm home
     - mkdir -p home && rsync -a ~/.npm home

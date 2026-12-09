@@ -71,3 +71,11 @@ testPalindromes =
             ]
         ]
 ```
+
+## JavaScript Tests
+
+`tests/js` holds tests for the JavaScript that runs before Elm, such as the hosted analytics snippets in `environment-configs` & the login-token script in `index.html`. They use Node's built-in test runner & need no dependencies:
+
+```
+npm run js:test
+```
