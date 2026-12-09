@@ -64,6 +64,10 @@ ec2CredentialsDecoderSuite =
 
 keystoneUrlSuite : Test
 keystoneUrlSuite =
+    let
+        retryForResponse status body =
+            Keystone.retryOnPort5000 "https://mycloud.example/identity/v3" (Err { error = Http.BadStatus status, body = body })
+    in
     describe "Keystone URLs"
         [ test "the v3 path keeps a prefix like DevStack's /identity" <|
             \_ ->
@@ -84,4 +88,16 @@ keystoneUrlSuite =
                 ]
                     |> List.map (\( authUrl, httpError ) -> Keystone.retryOnPort5000 authUrl (Err { error = httpError, body = "" }))
                     |> Expect.equal [ Just "https://mycloud.example:5000/v3", Just "https://mycloud.example:5000/v3", Nothing, Nothing ]
+        , test "a Keystone error ends the login on the original port" <|
+            \_ ->
+                [ retryForResponse 404 """{"error":{"code":404,"title":"Not Found","message":"Could not find Application Credential."}}"""
+                , retryForResponse 503 """{"error":{"code":503,"title":"Service Unavailable","message":"Keystone is unavailable."}}"""
+                ]
+                    |> Expect.equal [ Nothing, Nothing ]
+        , test "an HTML error from a web server or gateway still allows the port 5000 retry" <|
+            \_ ->
+                [ retryForResponse 404 "<html>Not Found</html>"
+                , retryForResponse 502 "<html>Bad Gateway</html>"
+                ]
+                    |> Expect.equal (List.repeat 2 (Just "https://mycloud.example:5000/identity/v3"))
         ]

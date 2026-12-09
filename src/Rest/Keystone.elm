@@ -22,6 +22,7 @@ import Helpers.Url
 import Http
 import Json.Decode as Decode
 import Json.Encode as Encode
+import OpenStack.Error exposing (synchronousErrorJsonDecoder)
 import OpenStack.Types as OSTypes
 import Rest.Helpers
     exposing
@@ -108,7 +109,7 @@ retryOnPort5000 : HelperTypes.Url -> Result HttpErrorWithBody a -> Maybe HelperT
 retryOnPort5000 authUrl result =
     case ( result, Url.fromString authUrl ) of
         ( Err httpError, Just url ) ->
-            if url.port_ == Nothing && missedKeystone httpError.error then
+            if url.port_ == Nothing && missedKeystone httpError then
                 Just (Url.toString { url | port_ = Just 5000 })
 
             else
@@ -118,10 +119,9 @@ retryOnPort5000 authUrl result =
             Nothing
 
 
-missedKeystone : Http.Error -> Bool
-missedKeystone httpError =
-    -- No answer at all, or an answer from something other than Keystone, like a web server's 404 page
-    case httpError of
+missedKeystone : HttpErrorWithBody -> Bool
+missedKeystone { error, body } =
+    case error of
         Http.NetworkError ->
             True
 
@@ -129,7 +129,13 @@ missedKeystone httpError =
             True
 
         Http.BadStatus status ->
-            status == 404 || status >= 500
+            -- Keystone itself can return a 404 for a deleted application credential.
+            case Decode.decodeString synchronousErrorJsonDecoder body of
+                Ok _ ->
+                    False
+
+                Err _ ->
+                    status == 404 || status >= 500
 
         _ ->
             False
