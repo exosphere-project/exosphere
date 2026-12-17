@@ -2,7 +2,8 @@ module Tests.OpenStack.SecurityGroupRule exposing (securityGroupRuleSuite)
 
 import Expect
 import Json.Decode as Decode
-import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, compareSecurityGroupRuleLists, compareSecurityGroupRuleListsIgnoringDescription, defaultRules, isRuleShadowed, matchRule, matchRuleAndDescription, remoteSubsumedBy, securityGroupRuleDecoder, securityGroupRuleTemplateToRule, stringToSecurityGroupRuleProtocol)
+import Json.Encode as Encode
+import OpenStack.SecurityGroupRule as Rule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, compareSecurityGroupRuleLists, compareSecurityGroupRuleListsIgnoringDescription, defaultRules, isRuleShadowed, matchRule, matchRuleAndDescription, remoteSubsumedBy, securityGroupRuleDecoder, securityGroupRuleTemplateToRule, stringToSecurityGroupRuleProtocol)
 import Test exposing (Test, describe, test)
 
 
@@ -116,6 +117,16 @@ securityGroupRuleSuite =
                   , ruleA = { ipv6 | protocol = protocol "1" }
                   , ruleB = { ipv6 | protocol = protocol "ipv6-icmp" }
                   , expected = True
+                  }
+                , { description = "A full TCP port range is distinct from ports 1–65534"
+                  , ruleA = { prototype | portRangeMin = Just 1, portRangeMax = Just 65535 }
+                  , ruleB = { prototype | portRangeMin = Just 1, portRangeMax = Just 65534 }
+                  , expected = False
+                  }
+                , { description = "Protocol zero is distinct from any protocol"
+                  , ruleA = { prototype | protocol = protocol "0" }
+                  , ruleB = { prototype | protocol = Nothing }
+                  , expected = False
                   }
                 , { description = "0.0.0.0/0 does not match 10.0.0.0/8"
                   , ruleA = { prototype | remoteIpPrefix = Just "0.0.0.0/0" }
@@ -280,6 +291,41 @@ securityGroupRuleSuite =
                             { extra = [ restrictedEgressIPv4 ]
                             , missing = template |> List.filter (\rule -> not (rule.direction == Egress && rule.ethertype == Ipv6))
                             }
+            , test "only the matching rule is replaced and its posted description survives a read-back" <|
+                \_ ->
+                    let
+                        description =
+                            "Outbound for the lab"
+
+                        wanted =
+                            { neutronEgressIPv4 | uuid = "", description = Just description }
+
+                        changes =
+                            Rule.compareNewSecurityGroupRules [ neutronEgressIPv4, neutronEgressIPv6 ] [ wanted, httpIngress ]
+                                |> Rule.sequenceRuleChanges
+                    in
+                    case changes.delete of
+                        [ ( original, Just replacement ), ( obsolete, Nothing ) ] ->
+                            let
+                                -- Add Neutron's assigned ID to the posted rule and decode it as a GET response.
+                                readBack =
+                                    Rule.encode "group" replacement
+                                        |> Decode.decodeValue (Decode.field "security_group_rule" (Decode.keyValuePairs Decode.value))
+                                        |> Result.andThen
+                                            (\fields ->
+                                                Encode.object (( "id", Encode.string "new-rule" ) :: fields)
+                                                    |> Decode.decodeValue securityGroupRuleDecoder
+                                            )
+                            in
+                            Expect.all
+                                [ \_ -> Expect.equal ( neutronEgressIPv4.uuid, neutronEgressIPv6.uuid, [ httpIngress ] ) ( original, obsolete, changes.create )
+                                , \_ -> Expect.equal (Ok (Just description)) (Result.map .description readBack)
+                                , \_ -> Expect.equal (Ok { extra = [], missing = [] }) (Result.map (\rule -> Rule.compareNewSecurityGroupRules [ rule ] [ wanted ]) readBack)
+                                ]
+                                ()
+
+                        _ ->
+                            Expect.fail "Expected one deferred replacement and one deletion"
             , test "Neutron's default egress rules are both extra and missing when descriptions count" <|
                 \_ ->
                     compareSecurityGroupRuleLists [ neutronEgressIPv4, neutronEgressIPv6 ] template

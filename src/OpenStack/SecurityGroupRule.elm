@@ -16,6 +16,7 @@ module OpenStack.SecurityGroupRule exposing
     , buildRuleTcpEgress
     , buildRuleTcpIngress
     , canonicalProtocol
+    , compareNewSecurityGroupRules
     , compareSecurityGroupRuleLists
     , compareSecurityGroupRuleListsIgnoringDescription
     , decodeDirection
@@ -34,18 +35,20 @@ module OpenStack.SecurityGroupRule exposing
     , remoteMatch
     , remoteSubsumedBy
     , securityGroupRuleDecoder
-    , securityGroupRuleDiff
     , securityGroupRuleTemplateToRule
     , securityGroupRuleToTemplate
+    , sequenceRuleChanges
     , stringToSecurityGroupRuleDirection
     , stringToSecurityGroupRuleEthertype
     , stringToSecurityGroupRuleProtocol
     )
 
+import Dict
 import Helpers.String exposing (removeEmptiness)
 import Json.Decode as Decode
 import Json.Decode.Pipeline as Pipeline
 import Json.Encode as Encode
+import List.Extra
 import OpenStack.HelperTypes as HelperTypes
 import String
 
@@ -118,17 +121,21 @@ effectKey :
     ->
         { ethertype : SecurityGroupRuleEthertype
         , direction : SecurityGroupRuleDirection
-        , protocol : Maybe SecurityGroupRuleProtocol
-        , portRangeMin : Maybe Int
-        , portRangeMax : Maybe Int
+        , protocol : SecurityGroupRuleProtocol
+        , ports : ( Maybe Int, Maybe Int )
         , remote : Maybe Remote
         }
 effectKey rule =
     { ethertype = rule.ethertype
     , direction = rule.direction
-    , protocol = Maybe.map (canonicalProtocol rule.ethertype) rule.protocol
-    , portRangeMin = rule.portRangeMin
-    , portRangeMax = rule.portRangeMax
+    , protocol = canonicalProtocol rule.ethertype (Maybe.withDefault AnyProtocol rule.protocol)
+    , ports =
+        case ( rule.portRangeMin, rule.portRangeMax ) of
+            ( Just 1, Just 65535 ) ->
+                ( Nothing, Nothing )
+
+            bounds ->
+                bounds
     , remote =
         case ( rule.ethertype, getRemote rule ) of
             ( Ipv4, Just (RemoteIpPrefix "0.0.0.0/0") ) ->
@@ -146,28 +153,57 @@ effectKey rule =
 -}
 canonicalProtocol : SecurityGroupRuleEthertype -> SecurityGroupRuleProtocol -> SecurityGroupRuleProtocol
 canonicalProtocol ethertype protocol =
-    case ( ethertype, protocol ) of
-        ( _, UnsupportedProtocol "6" ) ->
-            ProtocolTcp
+    let
+        named =
+            case protocol of
+                UnsupportedProtocol value ->
+                    Dict.get (String.toLower value) neutronProtocols
+                        |> Maybe.withDefault protocol
 
-        ( _, UnsupportedProtocol "17" ) ->
-            ProtocolUdp
+                _ ->
+                    protocol
+    in
+    if ethertype == Ipv6 && named == ProtocolIcmp then
+        ProtocolIcmpv6
 
-        ( Ipv4, UnsupportedProtocol "1" ) ->
-            ProtocolIcmp
+    else
+        named
 
-        -- On IPv6 rules Neutron reads ICMP, by name or number, as ICMPv6.
-        ( Ipv6, UnsupportedProtocol "1" ) ->
-            ProtocolIcmpv6
 
-        ( Ipv6, ProtocolIcmp ) ->
-            ProtocolIcmpv6
 
-        ( _, UnsupportedProtocol "58" ) ->
-            ProtocolIcmpv6
+-- Neutron's IP_PROTOCOL_MAP. Protocol zero has both names; neither means "any".
 
-        _ ->
-            protocol
+
+neutronProtocols : Dict.Dict String SecurityGroupRuleProtocol
+neutronProtocols =
+    Dict.fromList
+        [ ( "0", UnsupportedProtocol "ip" )
+        , ( "1", ProtocolIcmp )
+        , ( "2", ProtocolIgmp )
+        , ( "4", UnsupportedProtocol "ipip" )
+        , ( "6", ProtocolTcp )
+        , ( "8", ProtocolEgp )
+        , ( "17", ProtocolUdp )
+        , ( "33", ProtocolDccp )
+        , ( "41", ProtocolIpv6Encap )
+        , ( "43", ProtocolIpv6Route )
+        , ( "44", ProtocolIpv6Frag )
+        , ( "46", ProtocolRsvp )
+        , ( "47", ProtocolGre )
+        , ( "50", ProtocolEsp )
+        , ( "51", ProtocolAh )
+        , ( "58", ProtocolIcmpv6 )
+        , ( "59", ProtocolIpv6Nonxt )
+        , ( "60", ProtocolIpv6Opts )
+        , ( "89", ProtocolOspf )
+        , ( "112", ProtocolVrrp )
+        , ( "113", ProtocolPgm )
+        , ( "132", ProtocolSctp )
+        , ( "136", ProtocolUdpLite )
+        , ( "ip", UnsupportedProtocol "ip" )
+        , ( "hopopt", UnsupportedProtocol "ip" )
+        , ( "ipip", UnsupportedProtocol "ipip" )
+        ]
 
 
 {-| Compare security group rules based on rule impact & description.
@@ -464,66 +500,67 @@ defaultRules =
     ]
 
 
-{-| Returns rules that are in the first list but not in the second list. (Difference read as A minus B.)
-
-Note: This includes differences in rule description.
-
+{-| The form cannot represent remote address groups, but Neutron distinguishes them
+when deciding whether two rules are duplicates.
 -}
-securityGroupRuleDiff : List SecurityGroupRule -> List SecurityGroupRule -> List SecurityGroupRule
-securityGroupRuleDiff rulesA rulesB =
-    rulesA
-        |> List.filterMap
-            (\defaultRule ->
-                let
-                    ruleExists =
-                        rulesB
-                            |> List.any
-                                (\existingRule ->
-                                    matchRuleAndDescription existingRule defaultRule
-                                )
-                in
-                if ruleExists then
-                    Nothing
-
-                else
-                    Just defaultRule
-            )
+sameNeutronRule : SecurityGroupRule -> SecurityGroupRule -> Bool
+sameNeutronRule existing wanted =
+    matchRule existing wanted && existing.remoteAddressGroupUuid == wanted.remoteAddressGroupUuid
 
 
-{-| Given two lists of security group rules, determine which are missing or extra when comparing the first list to the second.
-
-Note: Rules that have the same impact but different descriptions are considered different.
-
--}
 compareSecurityGroupRuleLists : List SecurityGroupRule -> List SecurityGroupRule -> { extra : List SecurityGroupRule, missing : List SecurityGroupRule }
-compareSecurityGroupRuleLists existingRules updatedRules =
-    let
-        missingRules =
-            securityGroupRuleDiff updatedRules existingRules
-
-        extraRules =
-            securityGroupRuleDiff existingRules updatedRules
-    in
-    { extra = extraRules, missing = missingRules }
+compareSecurityGroupRuleLists =
+    compareRuleListsBy matchRuleAndDescription
 
 
-{-| Like `compareSecurityGroupRuleLists`, but rules that have the same impact are considered the same, whatever their descriptions.
-
-Unlike `matchRule`, this also compares remote address groups, as Neutron's own duplicate check does, so a rule restricted to an address group never counts as a template rule. `matchRule` leaves them out because the security group form doesn't keep them.
-
--}
 compareSecurityGroupRuleListsIgnoringDescription : List SecurityGroupRule -> List SecurityGroupRule -> { extra : List SecurityGroupRule, missing : List SecurityGroupRule }
-compareSecurityGroupRuleListsIgnoringDescription existingRules updatedRules =
-    let
-        sameImpact ruleA ruleB =
-            matchRule ruleA ruleB && ruleA.remoteAddressGroupUuid == ruleB.remoteAddressGroupUuid
+compareSecurityGroupRuleListsIgnoringDescription =
+    compareRuleListsBy sameNeutronRule
 
-        notIn rules rule =
-            not <| List.any (sameImpact rule) rules
-    in
-    { extra = List.filter (notIn updatedRules) existingRules
-    , missing = List.filter (notIn existingRules) updatedRules
+
+{-| When creating a custom group, keep the cloud's default description unless
+the form explicitly supplied one.
+-}
+compareNewSecurityGroupRules : List SecurityGroupRule -> List SecurityGroupRule -> { extra : List SecurityGroupRule, missing : List SecurityGroupRule }
+compareNewSecurityGroupRules =
+    compareRuleListsBy
+        (\existing wanted ->
+            sameNeutronRule existing wanted
+                && (wanted.description == Nothing || wanted.description == existing.description)
+        )
+
+
+compareRuleListsBy :
+    (SecurityGroupRule -> SecurityGroupRule -> Bool)
+    -> List SecurityGroupRule
+    -> List SecurityGroupRule
+    -> { extra : List SecurityGroupRule, missing : List SecurityGroupRule }
+compareRuleListsBy matches existing wanted =
+    { extra = List.filter (\rule -> not (List.any (matches rule) wanted)) existing
+    , missing = List.filter (\rule -> not (List.any (\old -> matches old rule) existing)) wanted
     }
+
+
+{-| Neutron has no in-place rule update. Only create an equivalent replacement
+after its original has been deleted, otherwise Neutron can reject the create
+as a duplicate while the delete succeeds.
+-}
+sequenceRuleChanges :
+    { extra : List SecurityGroupRule, missing : List SecurityGroupRule }
+    -> { create : List SecurityGroupRule, delete : List ( SecurityGroupRuleUuid, Maybe SecurityGroupRule ) }
+sequenceRuleChanges { extra, missing } =
+    let
+        pairDeletion old changes =
+            case List.Extra.find (sameNeutronRule old) changes.create of
+                Just replacement ->
+                    { create = List.Extra.remove replacement changes.create
+                    , delete = ( old.uuid, Just replacement ) :: changes.delete
+                    }
+
+                Nothing ->
+                    { changes | delete = ( old.uuid, Nothing ) :: changes.delete }
+    in
+    List.foldr pairDeletion { create = missing, delete = [] } extra
 
 
 type alias SecurityGroupRuleUuid =

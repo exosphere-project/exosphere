@@ -2,7 +2,7 @@ module Tests.Rest.Neutron exposing (requestUpdateSecurityGroupRulesSuite)
 
 import Expect
 import Helpers.GetterSetters as GetterSetters
-import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), defaultRules)
+import OpenStack.SecurityGroupRule as Rule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), defaultRules)
 import Rest.Neutron
 import Test exposing (Test, describe, test)
 import Tests.Fixtures
@@ -39,6 +39,19 @@ requestUpdateSecurityGroupRulesSuite =
             , tags = []
             }
 
+        checkRequests source wanted existing ( started, creations, deletions ) =
+            let
+                group =
+                    { newGroup | rules = [ existing ] }
+
+                ( project, commands ) =
+                    Rest.Neutron.requestCreatedSecurityGroupRules source Tests.Fixtures.project group [ Rule.securityGroupRuleToTemplate wanted ]
+            in
+            ( List.length commands
+            , GetterSetters.getSecurityGroupActions project (SecurityGroupActions.ExtantGroup group.uuid) |> Maybe.map .pendingRuleChanges
+            )
+                |> Expect.equal ( started, Just { creations = creations, deletions = deletions, errors = [] } )
+
         templateIngressCount =
             defaultRules
                 |> List.filter (\rule -> rule.direction == Ingress)
@@ -61,4 +74,23 @@ requestUpdateSecurityGroupRulesSuite =
                             |> Expect.equal templateIngressCount
                     ]
                     ()
+        , test "automatic sync keeps Neutron's numeric GRE rule" <|
+            \_ ->
+                checkRequests SecurityGroupActions.AutomaticDefaultGroup
+                    { neutronEgressIPv4 | protocol = Just Rule.ProtocolGre }
+                    { neutronEgressIPv4 | protocol = Just (Rule.UnsupportedProtocol "47") }
+                    ( 0, 0, 0 )
+        , test "automatic sync keeps Neutron's unbounded TCP rule for a 1–65535 template" <|
+            \_ ->
+                let
+                    tcp =
+                        { neutronEgressIPv4 | protocol = Just Rule.ProtocolTcp }
+                in
+                checkRequests SecurityGroupActions.AutomaticDefaultGroup { tcp | portRangeMin = Just 1, portRangeMax = Just 65535 } tcp ( 0, 0, 0 )
+        , test "a custom group reserves the replacement create but initially sends only the delete" <|
+            \_ ->
+                checkRequests SecurityGroupActions.UserCreatedGroup { neutronEgressIPv4 | description = Just "Outbound for the lab" } neutronEgressIPv4 ( 1, 1, 1 )
+        , test "a custom group inherits a prepopulated description when the form leaves it blank" <|
+            \_ ->
+                checkRequests SecurityGroupActions.UserCreatedGroup { neutronEgressIPv4 | description = Nothing } neutronEgressIPv4 ( 0, 0, 0 )
         ]

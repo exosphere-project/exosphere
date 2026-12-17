@@ -538,6 +538,11 @@ view context project currentTime model maybeServerUuid =
             )
                 |> Maybe.withDefault SecurityGroupActions.initSecurityGroupAction
 
+        updates =
+            action.pendingSecurityGroupChanges.updates
+                + action.pendingRuleChanges.creations
+                + action.pendingRuleChanges.deletions
+
         isUpToDate =
             model.submitted
                 && not model.creationInProgress
@@ -673,8 +678,11 @@ view context project currentTime model maybeServerUuid =
 
                             isFormValid =
                                 isRuleSetValid && isNameValid && not isNameConflicted
+
+                            saving =
+                                model.creationInProgress || action.pendingCreation || updates > 0
                         in
-                        if isFormValid then
+                        if isFormValid && not saving then
                             case model.uuid of
                                 Just securityGroupUuid ->
                                     Just (GotRequestUpdateSecurityGroup securityGroupUuid)
@@ -700,13 +708,7 @@ view context project currentTime model maybeServerUuid =
 
           else
             Element.none
-        , let
-            updates =
-                action.pendingSecurityGroupChanges.updates
-                    + action.pendingRuleChanges.creations
-                    + action.pendingRuleChanges.deletions
-          in
-          if updates > 0 then
+        , if updates > 0 then
             Element.row [ Element.spacing spacer.px16, Element.centerX ]
                 [ Spinner.medium context.palette
                 , Element.text <|

@@ -26,7 +26,6 @@ import Maybe
 import OpenStack.DnsRecordSet
 import OpenStack.Error
 import OpenStack.ObjectStorage
-import OpenStack.SecurityGroupRule as SecurityGroupRule
 import OpenStack.ServerActions as ServerActions exposing (ServerAction(..))
 import OpenStack.ServerPassword as OSServerPassword
 import OpenStack.ServerTags as OSServerTags
@@ -2853,14 +2852,14 @@ processProjectSpecificMsg outerModel project msg =
                 |> mapToOuterMsg
                 |> mapToOuterModel outerModel
 
-        ReceiveCreateSecurityGroup errorContext template result ->
+        ReceiveCreateSecurityGroup errorContext source template result ->
             let
                 newProject =
                     -- Before creation we only had a security group name. Now we can swap it out for the uuid.
                     GetterSetters.projectDeleteSecurityGroupActions project (SecurityGroupActions.NewGroup template.name)
 
                 isDefaultSecurityGroup =
-                    GetterSetters.isDefaultSecurityGroup sharedModel.viewContext project template
+                    source == SecurityGroupActions.AutomaticDefaultGroup
 
                 releaseWebLockCmd =
                     -- Were we creating the default security group?
@@ -2874,24 +2873,6 @@ processProjectSpecificMsg outerModel project msg =
             case result of
                 Ok group ->
                     let
-                        existingRules =
-                            group.rules
-
-                        intendedRules =
-                            template.rules |> List.map SecurityGroupRule.securityGroupRuleTemplateToRule
-
-                        { missing, extra } =
-                            -- Compare as `Rest.Neutron.requestUpdateSecurityGroupRules` does, so these counts match the requests it sends.
-                            SecurityGroupRule.compareSecurityGroupRuleListsIgnoringDescription existingRules intendedRules
-
-                        releaseWebLockOrWaitCmd =
-                            if isDefaultSecurityGroup && List.isEmpty missing && List.isEmpty extra then
-                                releaseWebLockCmd
-
-                            else
-                                -- We still have rules to create or delete. Hold the lock until those are done.
-                                Cmd.none
-
                         tagCreatorCmd =
                             Rest.Neutron.requestUpdateSecurityGroupTags project group.uuid (OSTypes.AddSecurityGroupTags [ OSTypes.securityGroupExoTags.creatorUsernamePrefix ++ project.auth.user.name ])
 
@@ -2901,28 +2882,23 @@ processProjectSpecificMsg outerModel project msg =
                             GetterSetters.getSecurityGroupActions project (SecurityGroupActions.NewGroup template.name)
                                 |> Maybe.andThen .pendingServerLinkage
 
-                        newerProject =
-                            -- Substitute in a new `securityGroupAction` with the uuid.
-                            GetterSetters.projectUpsertSecurityGroupActions newProject
-                                (SecurityGroupActions.ExtantGroup group.uuid)
-                                (\actions ->
-                                    { actions
-                                        | pendingRuleChanges = { creations = List.length missing, deletions = List.length extra, errors = [] }
-                                        , pendingServerLinkage =
-                                            pendingServerLinkage
-                                    }
-                                )
+                        groupProject =
+                            GetterSetters.projectUpdateSecurityGroup newProject group
 
-                        ( newSharedModel, newCmd ) =
-                            Rest.Neutron.receiveCreateSecurityGroupAndRequestCreateRules
-                                sharedModel
-                                newerProject
-                                template
-                                group
+                        ( rulesProject, ruleCmds ) =
+                            Rest.Neutron.requestCreatedSecurityGroupRules source groupProject group template.rules
+
+                        newerProject =
+                            GetterSetters.projectUpdateSecurityGroupActionsIfExists rulesProject
+                                (SecurityGroupActions.ExtantGroup group.uuid)
+                                (\actions -> { actions | pendingServerLinkage = pendingServerLinkage })
+
+                        newSharedModel =
+                            GetterSetters.modelUpdateProject sharedModel newerProject
 
                         newerCmd =
                             Cmd.batch
-                                [ newCmd
+                                [ Cmd.batch ruleCmds
                                 , pendingServerLinkage
                                     |> Maybe.map
                                         (\serverUuid ->
@@ -2933,7 +2909,11 @@ processProjectSpecificMsg outerModel project msg =
                                                     }
                                         )
                                     |> Maybe.withDefault Cmd.none
-                                , releaseWebLockOrWaitCmd
+                                , if List.isEmpty ruleCmds then
+                                    releaseWebLockCmd
+
+                                  else
+                                    Cmd.none
                                 , tagCreatorCmd
                                 ]
                     in
@@ -3074,7 +3054,7 @@ processProjectSpecificMsg outerModel project msg =
                         |> mapToOuterMsg
                         |> mapToOuterModel outerModel
 
-        ReceiveDeleteSecurityGroupRule errorContext ( securityGroupUuid, ruleUuid ) result ->
+        ReceiveDeleteSecurityGroupRule errorContext ( securityGroupUuid, ruleUuid ) replacement result ->
             let
                 pendingRulesChanges =
                     GetterSetters.getSecurityGroupActions project (SecurityGroupActions.ExtantGroup securityGroupUuid)
@@ -3084,6 +3064,14 @@ processProjectSpecificMsg outerModel project msg =
                 newPendingRulesChanges =
                     { pendingRulesChanges
                         | deletions = pendingRulesChanges.deletions - 1
+                        , creations =
+                            case ( result, replacement ) of
+                                ( Err _, Just _ ) ->
+                                    -- A failed delete cancels its queued replacement.
+                                    pendingRulesChanges.creations - 1
+
+                                _ ->
+                                    pendingRulesChanges.creations
                     }
 
                 maybeSecurityGroup =
@@ -3122,7 +3110,14 @@ processProjectSpecificMsg outerModel project msg =
                         newModel =
                             GetterSetters.modelUpdateProject sharedModel newerProject
                     in
-                    ( newModel, releaseWebLockCmd )
+                    ( newModel
+                    , Cmd.batch
+                        [ releaseWebLockCmd
+                        , replacement
+                            |> Maybe.map (Rest.Neutron.requestCreateSecurityGroupRule newerProject securityGroupUuid)
+                            |> Maybe.withDefault Cmd.none
+                        ]
+                    )
                         |> mapToOuterMsg
                         |> mapToOuterModel outerModel
 

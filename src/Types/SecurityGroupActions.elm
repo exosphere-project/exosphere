@@ -1,6 +1,11 @@
-module Types.SecurityGroupActions exposing (ComparableSecurityGroupActionId, CreationOverQuota(..), SecurityGroupAction, SecurityGroupActionId(..), fromComparableSecurityGroupActionId, initPendingRulesChanges, initPendingSecurityGroupChanges, initSecurityGroupAction, toComparableSecurityGroupActionId)
+module Types.SecurityGroupActions exposing (ComparableSecurityGroupActionId, CreationOverQuota(..), CreationSource(..), SecurityGroupAction, SecurityGroupActionId(..), fromComparableSecurityGroupActionId, initPendingRulesChanges, initPendingSecurityGroupChanges, initSecurityGroupAction, toComparableSecurityGroupActionId)
 
 import OpenStack.Types exposing (SecurityGroupUuid, ServerUuid)
+
+
+type CreationSource
+    = AutomaticDefaultGroup
+    | UserCreatedGroup
 
 
 type SecurityGroupActionId
