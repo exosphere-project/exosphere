@@ -611,15 +611,15 @@ requestDeleteSecurityGroupTag project securityGroupUuid tag =
         )
 
 
-requestCreateSecurityGroupRule : Project -> OSTypes.SecurityGroupUuid -> SecurityGroupRule -> Cmd SharedMsg
-requestCreateSecurityGroupRule project securityGroupUuid rule =
+requestCreateSecurityGroupRule : Project -> { securityGroup | uuid : OSTypes.SecurityGroupUuid, name : String } -> SecurityGroupRule -> Cmd SharedMsg
+requestCreateSecurityGroupRule project securityGroup rule =
     let
         errorContext =
-            ErrorContext ("create rule for security group " ++ securityGroupUuid) ErrorCrit Nothing
+            ErrorContext ("create missing rules for " ++ securityGroup.name ++ " security group") ErrorCrit Nothing
 
         resultToMsg result =
             ProjectMsg (GetterSetters.projectIdentifier project)
-                (ReceiveCreateSecurityGroupRule errorContext securityGroupUuid result)
+                (ReceiveCreateSecurityGroupRule errorContext securityGroup.uuid result)
     in
     openstackCredentialedRequest
         (GetterSetters.projectIdentifier project)
@@ -627,19 +627,19 @@ requestCreateSecurityGroupRule project securityGroupUuid rule =
         Nothing
         []
         ( project.endpoints.neutron, [ "v2.0", "security-group-rules" ], [] )
-        (Http.jsonBody (SecurityGroupRule.encode securityGroupUuid rule))
+        (Http.jsonBody (SecurityGroupRule.encode securityGroup.uuid rule))
         (expectJsonWithErrorBody resultToMsg (Decode.field "security_group_rule" securityGroupRuleDecoder))
 
 
-requestDeleteSecurityGroupRule : Project -> OSTypes.SecurityGroupUuid -> ( SecurityGroupRuleUuid, Maybe SecurityGroupRule ) -> Cmd SharedMsg
-requestDeleteSecurityGroupRule project securityGroupUuid ( ruleUuid, replacement ) =
+requestDeleteSecurityGroupRule : Project -> OSTypes.SecurityGroup -> ( SecurityGroupRuleUuid, Maybe SecurityGroupRule ) -> Cmd SharedMsg
+requestDeleteSecurityGroupRule project securityGroup ( ruleUuid, replacement ) =
     let
         errorContext =
-            ErrorContext ("remove rule from security group " ++ securityGroupUuid) ErrorWarn Nothing
+            ErrorContext ("remove extra rules from " ++ securityGroup.name ++ " security group") ErrorWarn Nothing
 
         resultToMsg result =
             ProjectMsg (GetterSetters.projectIdentifier project)
-                (ReceiveDeleteSecurityGroupRule errorContext ( securityGroupUuid, ruleUuid ) replacement result)
+                (ReceiveDeleteSecurityGroupRule errorContext ( securityGroup.uuid, ruleUuid ) replacement result)
     in
     openstackCredentialedRequest
         (GetterSetters.projectIdentifier project)
@@ -827,8 +827,8 @@ reconcileSecurityGroupRules compareRules project securityGroup templates =
                 )
     in
     ( newProject
-    , List.map (requestCreateSecurityGroupRule newProject securityGroup.uuid) changes.create
-        ++ List.map (requestDeleteSecurityGroupRule newProject securityGroup.uuid) changes.delete
+    , List.map (requestCreateSecurityGroupRule newProject securityGroup) changes.create
+        ++ List.map (requestDeleteSecurityGroupRule newProject securityGroup) changes.delete
     )
 
 

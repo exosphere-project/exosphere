@@ -1,4 +1,4 @@
-module Page.SecurityGroupForm exposing (Model, Msg(..), init, initWithSecurityGroup, securityGroupTemplateFromForm, securityGroupUpdateFromForm, update, view)
+module Page.SecurityGroupForm exposing (Model, Msg(..), init, initWithSecurityGroup, securityGroupTemplateFromForm, securityGroupUpdateFromForm, update, view, withCreatedSecurityGroup)
 
 import Element exposing (paddingEach)
 import Element.Border as Border
@@ -114,6 +114,34 @@ securityGroupTemplateFromForm model =
     , description = removeEmptiness model.description
     , regionId = Nothing
     , rules = List.map OpenStack.SecurityGroupRule.securityGroupRuleToTemplate model.rules
+    }
+
+
+{-| Switch the form from creating a security group to editing the one just created.
+-}
+withCreatedSecurityGroup : SecurityGroup -> Model -> Model
+withCreatedSecurityGroup securityGroup model =
+    let
+        -- Creating the group kept the cloud's description where the form had none, so show that one.
+        -- Otherwise the next update would replace the cloud's rule just to clear its description.
+        withCloudDescription =
+            OpenStack.SecurityGroupRule.fillBlankDescription securityGroup.rules
+    in
+    { model
+      -- Update the form to use the newly available security group uuid.
+        | uuid = Just securityGroup.uuid
+        , name = securityGroup.name
+        , description = securityGroup.description
+        , rules =
+            -- Retain the form state rules since those changes are probably still pending.
+            -- (We expect that because new security groups are created with default rules.)
+            List.map withCloudDescription model.rules
+        , securityGroupRuleForm =
+            -- A rule editor that is still open writes its whole rule back into the form.
+            model.securityGroupRuleForm
+                |> Maybe.map (\ruleForm -> { ruleForm | rule = withCloudDescription ruleForm.rule })
+        , creationInProgress = False
+        , creationError = Nothing
     }
 
 
@@ -237,20 +265,7 @@ update msg { viewContext } project model =
             if model.name == template.name then
                 case result of
                     Ok securityGroup ->
-                        let
-                            newModel =
-                                { model
-                                  -- Update the form to use the newly available security group uuid.
-                                  -- Retain the form state rules since those changes are probably still pending.
-                                  -- (We expect that because new security groups are created with default rules.)
-                                    | uuid = Just securityGroup.uuid
-                                    , name = securityGroup.name
-                                    , description = securityGroup.description
-                                    , creationInProgress = False
-                                    , creationError = Nothing
-                                }
-                        in
-                        ( newModel
+                        ( withCreatedSecurityGroup securityGroup model
                         , Cmd.none
                         , SharedMsg.NoOp
                         )

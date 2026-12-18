@@ -24,6 +24,7 @@ module OpenStack.SecurityGroupRule exposing
     , directionToString
     , encode
     , etherTypeToString
+    , fillBlankDescription
     , getRemote
     , isRuleShadowed
     , matchRule
@@ -528,6 +529,21 @@ compareNewSecurityGroupRules =
             sameNeutronRule existing wanted
                 && (wanted.description == Nothing || wanted.description == existing.description)
         )
+
+
+{-| Give a rule without a description the one its equivalent existing rule has.
+-}
+fillBlankDescription : List SecurityGroupRule -> SecurityGroupRule -> SecurityGroupRule
+fillBlankDescription existing rule =
+    if removeEmptiness rule.description == Nothing then
+        { rule
+            | description =
+                List.Extra.find (\old -> sameNeutronRule old rule) existing
+                    |> Maybe.andThen .description
+        }
+
+    else
+        rule
 
 
 compareRuleListsBy :

@@ -3137,7 +3137,12 @@ processProjectSpecificMsg outerModel project msg =
                     , Cmd.batch
                         [ releaseWebLockCmd
                         , replacement
-                            |> Maybe.map (Rest.Neutron.requestCreateSecurityGroupRule newerProject securityGroupUuid)
+                            |> Maybe.map
+                                (Rest.Neutron.requestCreateSecurityGroupRule newerProject
+                                    { uuid = securityGroupUuid
+                                    , name = maybeSecurityGroup |> Maybe.map .name |> Maybe.withDefault securityGroupUuid
+                                    }
+                                )
                             |> Maybe.withDefault Cmd.none
                         ]
                     )
