@@ -9,6 +9,7 @@ module Rest.Helpers exposing
     , httpResponseStringToResult
     , idOrName
     , keystoneUrlWithVersion
+    , keystoneV3Path
     , openstackCredentialedRequest
     , proxyifyRequest
     , resultToMsgErrorBody
@@ -21,6 +22,7 @@ import Helpers.Helpers as Helpers
 import Http
 import Json.Decode as Decode
 import Json.Encode as Encode
+import List.Extra
 import OpenStack.Types as OSTypes
 import Task
 import Time
@@ -312,7 +314,21 @@ keystoneUrlWithVersion inputUrl =
                 inputUrl
 
             else
-                Url.toString { url | path = "/v3" }
+                Url.toString { url | path = keystoneV3Path url.path }
+
+
+{-| The path of the Keystone v3 API, keeping any prefix Keystone is served under, like DevStack's
+"/identity". Everything from Keystone's version segment on ("/v3/auth/tokens", "/v2.0") becomes "/v3".
+-}
+keystoneV3Path : String -> String
+keystoneV3Path path =
+    let
+        prefix =
+            String.split "/" path
+                |> List.filter (not << String.isEmpty)
+                |> List.Extra.takeWhile (\segment -> segment /= "v3" && segment /= "v2.0")
+    in
+    "/" ++ String.join "/" (prefix ++ [ "v3" ])
 
 
 idOrName : String -> String

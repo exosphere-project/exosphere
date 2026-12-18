@@ -1079,13 +1079,17 @@ processSharedMsg sharedMsg outerModel =
         RequestUnscopedToken openstackLoginUnscoped ->
             let
                 creds =
-                    -- Ensure auth URL includes port number and version
+                    -- A host typed without a protocol gets https and, if it gives no port, port 5000. A URL with no path gets "/v3"
                     { openstackLoginUnscoped
                         | authUrl =
                             State.Auth.authUrlWithPortAndVersion openstackLoginUnscoped.authUrl
                     }
             in
-            ( outerModel, Rest.Keystone.requestUnscopedAuthToken sharedModel.cloudCorsProxyUrl creds )
+            ( outerModel, Rest.Keystone.requestUnscopedAuthToken sharedModel.cloudCorsProxyUrl Nothing creds )
+                |> mapToOuterMsg
+
+        RetryUnscopedToken creds firstError ->
+            ( outerModel, Rest.Keystone.requestUnscopedAuthToken sharedModel.cloudCorsProxyUrl (Just firstError) creds )
                 |> mapToOuterMsg
 
         StartCredentialFileLoginChain intents ->
@@ -1109,7 +1113,7 @@ processSharedMsg sharedMsg outerModel =
                                 , activeLoginIntent = Just correctedIntent
                             }
                       }
-                    , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl resetSharedModel.loginChainGeneration correctedIntent
+                    , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl resetSharedModel.loginChainGeneration Nothing correctedIntent
                         |> Cmd.map SharedMsg
                     )
 
@@ -1126,8 +1130,18 @@ processSharedMsg sharedMsg outerModel =
                     modelWithoutActiveIntent =
                         { outerModel | sharedModel = { sharedModel | activeLoginIntent = Nothing } }
                 in
-                case result of
-                    Err error ->
+                case ( result, Rest.Keystone.retryOnPort5000 intent.authUrl result ) of
+                    ( Err error, Just retryUrl ) ->
+                        let
+                            retryIntent =
+                                { intent | authUrl = retryUrl }
+                        in
+                        ( { outerModel | sharedModel = { sharedModel | activeLoginIntent = Just retryIntent } }
+                        , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl generation (Just error) retryIntent
+                            |> Cmd.map SharedMsg
+                        )
+
+                    ( Err error, Nothing ) ->
                         let
                             errorContext =
                                 ErrorContext
@@ -1147,7 +1161,7 @@ processSharedMsg sharedMsg outerModel =
                             |> mapToOuterModel modelWithoutActiveIntent
                             |> pipelineCmdOuterModelMsg startNextLoginIntent
 
-                    Ok response ->
+                    ( Ok response, _ ) ->
                         processSharedMsg
                             (ReceiveProjectScopedToken
                                 intent.authUrl
@@ -1997,7 +2011,7 @@ processProjectSpecificMsg outerModel project msg =
                         |> mapToOuterModel outerModel
 
                 Just net ->
-                    ( outerModel, Rest.Neutron.requestCreateFloatingIp project net Nothing maybeIp )
+                    ( outerModel, Rest.Neutron.requestCreateFloatingIp project net Nothing maybeIp False )
                         |> mapToOuterMsg
 
         RequestDeleteShare shareUuid ->
@@ -2066,6 +2080,7 @@ processProjectSpecificMsg outerModel project msg =
             Rest.Glance.receiveImages sharedModel project images
                 |> mapToOuterMsg
                 |> mapToOuterModel outerModel
+                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavorsImagesOrVolumeQuota))
 
         ReceiveImageVisibilityChange imageUuid visibility ->
             let
@@ -2470,7 +2485,7 @@ processProjectSpecificMsg outerModel project msg =
                    )
                 |> mapToOuterMsg
                 |> mapToOuterModel outerModel
-                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavors))
+                |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavorsImagesOrVolumeQuota))
 
         ReceiveKeypairs errorContext result ->
             case result of
@@ -2623,8 +2638,16 @@ processProjectSpecificMsg outerModel project msg =
 
                                 _ ->
                                     outerModel
+
+                        -- The quota hint is misleading for anything other than a quota error
+                        newErrorContext =
+                            if OpenStack.Error.isQuotaError httpError.body then
+                                errorContext
+
+                            else
+                                { errorContext | recoveryHint = Nothing }
                     in
-                    processProjectSynchronousApiError sharedModel errorContext httpError
+                    processProjectSynchronousApiError sharedModel newErrorContext httpError
                         |> mapToOuterMsg
                         |> mapToOuterModel newOuterModel
 
@@ -4765,6 +4788,7 @@ processProjectSpecificMsg outerModel project msg =
                     in
                     ( GetterSetters.modelUpdateProject sharedModel newProject, Cmd.none )
                         |> mapToOuterModel outerModel
+                        |> pipelineCmdOuterModelMsg (updateUnderlying (ServerCreateMsg Page.ServerCreate.GotFlavorsImagesOrVolumeQuota))
 
                 Err httpError ->
                     let
@@ -5046,7 +5070,7 @@ processServerSpecificMsg outerModel project server serverMsgConstructor =
                         )
 
                 ( Just net, firstPort :: _ ) ->
-                    ( outerModel, Rest.Neutron.requestCreateFloatingIp project net (Just ( firstPort, server.osProps.uuid )) maybeIp )
+                    ( outerModel, Rest.Neutron.requestCreateFloatingIp project net (Just ( firstPort, server.osProps.uuid )) maybeIp False )
                         |> mapToOuterMsg
 
         RequestSetServerName newServerName ->
@@ -5352,7 +5376,7 @@ processServerSpecificMsg outerModel project server serverMsgConstructor =
                 ]
             )
 
-        ReceiveCreateServerFloatingIp errorContext result ->
+        ReceiveCreateServerFloatingIp byAutomatic errorContext result ->
             case result of
                 Ok ip ->
                     let
@@ -5392,17 +5416,39 @@ processServerSpecificMsg outerModel project server serverMsgConstructor =
                         |> mapToOuterModel outerModel
 
                 Err httpErrorWithBody ->
-                    let
-                        newErrorContext =
-                            if GetterSetters.serverPresentNotDeleting sharedModel server.osProps.uuid then
-                                errorContext
+                    if
+                        Helpers.floatingIpRefusalSettlesAutomatic byAutomatic
+                            (GetterSetters.getServerPorts project server.osProps.uuid |> List.concatMap .fixedIps)
+                            httpErrorWithBody
+                    then
+                        -- Neutron found no router from the instance's subnet to the external network, and the instance
+                        -- has a public address, so Automatic's guess that it needs a floating IP was wrong. Settle on
+                        -- none, and only log the error.
+                        let
+                            oldExoProps =
+                                server.exoProps
 
-                            else
-                                { errorContext | level = ErrorDebug }
-                    in
-                    processProjectSynchronousApiError sharedModel newErrorContext httpErrorWithBody
-                        |> mapToOuterMsg
-                        |> mapToOuterModel outerModel
+                            newSharedModel =
+                                GetterSetters.modelUpdateProject sharedModel <|
+                                    GetterSetters.projectUpdateServer project
+                                        { server | exoProps = { oldExoProps | floatingIpCreationOption = HelperTypes.DoNotUseFloatingIp } }
+                        in
+                        processProjectSynchronousApiError newSharedModel { errorContext | level = ErrorDebug } httpErrorWithBody
+                            |> mapToOuterMsg
+                            |> mapToOuterModel outerModel
+
+                    else
+                        let
+                            newErrorContext =
+                                if GetterSetters.serverPresentNotDeleting sharedModel server.osProps.uuid then
+                                    errorContext
+
+                                else
+                                    { errorContext | level = ErrorDebug }
+                        in
+                        processProjectSynchronousApiError sharedModel newErrorContext httpErrorWithBody
+                            |> mapToOuterMsg
+                            |> mapToOuterModel outerModel
 
         ReceiveAssignServerFloatingIp floatingIp ->
             let
@@ -5921,7 +5967,7 @@ startNextLoginIntent outerModel =
                         , activeLoginIntent = Just correctedIntent
                     }
               }
-            , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl sharedModel.loginChainGeneration correctedIntent
+            , Rest.Keystone.requestCredentialFileLoginToken sharedModel.cloudCorsProxyUrl sharedModel.loginChainGeneration Nothing correctedIntent
                 |> Cmd.map SharedMsg
             )
 

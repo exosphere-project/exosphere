@@ -3,6 +3,7 @@ module Rest.Keystone exposing
     , decodeUnscopedAuthToken
     , ec2CredentialDecoder
     , ec2CredentialsDecoder
+    , reportFirstMiss
     , requestAppCredential
     , requestCreateEc2Credential
     , requestCredentialFileLoginToken
@@ -11,6 +12,7 @@ module Rest.Keystone exposing
     , requestUnscopedAuthToken
     , requestUnscopedProjects
     , requestUnscopedRegions
+    , retryOnPort5000
     )
 
 import Dict
@@ -21,12 +23,14 @@ import Helpers.Url
 import Http
 import Json.Decode as Decode
 import Json.Encode as Encode
+import OpenStack.Error exposing (synchronousErrorJsonDecoder)
 import OpenStack.Types as OSTypes
 import Rest.Helpers
     exposing
         ( expectJsonWithErrorBody
         , idOrName
         , keystoneUrlWithVersion
+        , keystoneV3Path
         , openstackCredentialedRequest
         , proxyifyRequest
         , resultToMsgErrorBody
@@ -46,8 +50,8 @@ import Url
 {- HTTP Requests -}
 
 
-requestUnscopedAuthToken : Maybe HelperTypes.Url -> OSTypes.OpenstackLogin -> Cmd SharedMsg
-requestUnscopedAuthToken maybeProxyUrl creds =
+requestUnscopedAuthToken : Maybe HelperTypes.Url -> Maybe HttpErrorWithBody -> OSTypes.OpenstackLogin -> Cmd SharedMsg
+requestUnscopedAuthToken maybeProxyUrl maybeFirstError creds =
     let
         requestBody =
             Encode.object
@@ -82,12 +86,78 @@ requestUnscopedAuthToken maybeProxyUrl creds =
                 "log into OpenStack"
                 ErrorCrit
                 (Just "Make sure your login credentials including password are correct!")
+
+        resultMsg result =
+            case ( result, retryOnPort5000 creds.authUrl result ) of
+                ( Err error, Just url ) ->
+                    RetryUnscopedToken { creds | authUrl = url } error
+
+                _ ->
+                    resultToMsgErrorBody errorContext (ReceiveUnscopedAuthToken creds.authUrl) (reportFirstMiss maybeFirstError result)
     in
     requestAuthTokenHelper
         requestBody
         creds.authUrl
         maybeProxyUrl
-        (resultToMsgErrorBody errorContext (ReceiveUnscopedAuthToken creds.authUrl))
+        resultMsg
+
+
+{-| Exosphere used to put port 5000 on any auth URL without a port. A login that can't reach
+Keystone at a URL without a port tries port 5000 once, so a cloud that serves Keystone only there
+keeps working. An answer from Keystone itself, like a wrong password, gets no retry.
+-}
+retryOnPort5000 : HelperTypes.Url -> Result HttpErrorWithBody a -> Maybe HelperTypes.Url
+retryOnPort5000 authUrl result =
+    case ( result, Url.fromString authUrl ) of
+        ( Err httpError, Just url ) ->
+            if url.port_ == Nothing && missedKeystone httpError then
+                Just (Url.toString { url | port_ = Just 5000 })
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| When the port 5000 retry misses Keystone too, the first attempt's error, from the URL as given,
+is the one to report. An answer from Keystone on port 5000, like a wrong password, is reported as is.
+-}
+reportFirstMiss : Maybe HttpErrorWithBody -> Result HttpErrorWithBody a -> Result HttpErrorWithBody a
+reportFirstMiss maybeFirstError result =
+    case ( maybeFirstError, result ) of
+        ( Just firstError, Err retryError ) ->
+            if missedKeystone retryError then
+                Err firstError
+
+            else
+                result
+
+        _ ->
+            result
+
+
+{-| No answer at all, or a 404 or 5xx from something other than Keystone, like a web server's HTML
+404 page or the CORS proxy's 502 when nothing answers on the port. Keystone sends its own errors, a
+404 or 500 included, as JSON with an "error" object holding a code and a message.
+-}
+missedKeystone : HttpErrorWithBody -> Bool
+missedKeystone { error, body } =
+    case error of
+        Http.NetworkError ->
+            True
+
+        Http.BadStatus status ->
+            -- Keystone itself can return a 404 for a deleted application credential.
+            case Decode.decodeString synchronousErrorJsonDecoder body of
+                Ok _ ->
+                    False
+
+                Err _ ->
+                    status == 404 || status >= 500
+
+        _ ->
+            False
 
 
 {-| `maybeRegionId` is the region the caller already knows this token belongs to, when it knows
@@ -192,8 +262,8 @@ requestScopedAuthToken maybeProxyUrl origin maybeRegionId input =
         )
 
 
-requestCredentialFileLoginToken : Maybe HelperTypes.Url -> Int -> LoginIntent -> Cmd SharedMsg
-requestCredentialFileLoginToken maybeProxyUrl generation intent =
+requestCredentialFileLoginToken : Maybe HelperTypes.Url -> Int -> Maybe HttpErrorWithBody -> LoginIntent -> Cmd SharedMsg
+requestCredentialFileLoginToken maybeProxyUrl generation maybeFirstError intent =
     let
         requestBody =
             Encode.object
@@ -214,7 +284,7 @@ requestCredentialFileLoginToken maybeProxyUrl generation intent =
                   )
                 ]
     in
-    requestAuthTokenHelper requestBody intent.authUrl maybeProxyUrl (ReceiveCredentialFileLoginToken generation intent)
+    requestAuthTokenHelper requestBody intent.authUrl maybeProxyUrl (ReceiveCredentialFileLoginToken generation intent << reportFirstMiss maybeFirstError)
 
 
 requestAuthTokenHelper : Encode.Value -> HelperTypes.Url -> Maybe HelperTypes.Url -> (Result HttpErrorWithBody ( Http.Metadata, String ) -> SharedMsg) -> Cmd SharedMsg
@@ -231,7 +301,7 @@ requestAuthTokenHelper requestBody authUrl maybeProxyUrl resultMsg =
                     authUrl
 
                 Just url_ ->
-                    { url_ | path = "/v3/auth/tokens" } |> Url.toString
+                    { url_ | path = keystoneV3Path url_.path ++ "/auth/tokens" } |> Url.toString
 
         ( finalUrl, headers ) =
             case maybeProxyUrl of
@@ -429,7 +499,7 @@ requestUnscoped_ provider maybeProxyUrl resourcePathFragment resourceStr decoder
                     provider.authUrl
 
                 Just url_ ->
-                    { url_ | path = "/v3/" ++ resourcePathFragment } |> Url.toString
+                    { url_ | path = keystoneV3Path url_.path ++ "/" ++ resourcePathFragment } |> Url.toString
 
         ( url, headers ) =
             case maybeProxyUrl of

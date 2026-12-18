@@ -4,7 +4,7 @@ import Helpers.GetterSetters as GetterSetters
 import Http
 import Json.Decode as Decode
 import OpenStack.Types as OSTypes exposing (UsageResourceName(..))
-import Rest.Helpers exposing (expectJsonWithErrorBody, openstackCredentialedRequest)
+import Rest.Helpers exposing (expectJsonWithErrorBody, keystoneUrlWithVersion, openstackCredentialedRequest)
 import Types.Error exposing (ErrorContext, ErrorLevel(..))
 import Types.HelperTypes exposing (HttpRequestMethod(..))
 import Types.Project exposing (Project)
@@ -35,7 +35,7 @@ requestRegisteredLimits project =
         Get
         Nothing
         []
-        ( project.endpoints.keystone
+        ( keystoneUrlWithVersion project.endpoints.keystone
         , [ "registered_limits" ]
         , case project.region of
             Just region ->
@@ -89,7 +89,7 @@ requestLimits project =
         Get
         Nothing
         []
-        ( project.endpoints.keystone
+        ( keystoneUrlWithVersion project.endpoints.keystone
         , [ "limits" ]
         , case project.region of
             Just region ->

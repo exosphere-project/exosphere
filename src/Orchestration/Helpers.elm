@@ -1,4 +1,4 @@
-module Orchestration.Helpers exposing (applyProjectStep, applyStepToAllServers, pollIntervalToMs, pollRDPP, serverPollIntervalMs)
+module Orchestration.Helpers exposing (applyProjectStep, applyStepToAllServers, pollIntervalToMs, pollRDPP, serverIsNew, serverPollIntervalMs)
 
 import Helpers.GetterSetters as GetterSetters
 import Helpers.Helpers exposing (serverFromThisExoClient)
@@ -170,3 +170,18 @@ myOwnServerFromExoPollIntervalMs { exoSetupStatus } =
         RDPP.DontHave ->
             -- Exosphere-created and Exosphere setup status unknown
             Rapid
+
+
+{-| Server is considered new if it was created in the last 5 minutes
+-}
+serverIsNew : Server -> Time.Posix -> Bool
+serverIsNew server time =
+    let
+        fiveMinutesOfMillis =
+            5 * 60 * 1000
+
+        serverAgeMillis =
+            Time.posixToMillis time
+                - Time.posixToMillis server.osProps.details.created
+    in
+    serverAgeMillis < fiveMinutesOfMillis

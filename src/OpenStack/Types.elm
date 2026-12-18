@@ -965,6 +965,7 @@ type alias Network =
     , adminStateUp : Bool
     , status : String
     , isExternal : Bool
+    , isShared : Bool
     }
 
 
@@ -978,6 +979,8 @@ type alias Port =
     , adminStateUp : Bool
     , status : String
     , fixedIps : List IpAddressValue
+    , networkUuid : NetworkUuid
+    , deviceOwner : String
     }
 
 

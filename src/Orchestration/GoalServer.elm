@@ -8,7 +8,7 @@ import OpenStack.ConsoleLog
 import OpenStack.DnsRecordSet
 import OpenStack.ServerVolumes
 import OpenStack.Types as OSTypes
-import Orchestration.Helpers exposing (applyStepToAllServers, pollIntervalToMs, pollRDPP, serverPollIntervalMs)
+import Orchestration.Helpers exposing (applyStepToAllServers, pollIntervalToMs, pollRDPP, serverIsNew, serverPollIntervalMs)
 import Orchestration.Types exposing (PollInterval(..))
 import Rest.Designate
 import Rest.Guacamole
@@ -145,6 +145,10 @@ stepServerRequestNetworks time project server =
             && (case
                     Helpers.getNewFloatingIpOption project server.osProps server.exoProps.floatingIpCreationOption
                 of
+                    -- Automatic needs networks to tell a public address on the project's own network from one on a shared network
+                    Automatic ->
+                        True
+
                     UseFloatingIp _ Attemptable ->
                         True
 
@@ -289,7 +293,11 @@ requestFloatingIp project server =
                         cmd =
                             case reuseOption of
                                 CreateNewFloatingIp ->
-                                    Rest.Neutron.requestCreateFloatingIp project network (Just ( port_, server.osProps.uuid )) Nothing
+                                    Rest.Neutron.requestCreateFloatingIp project
+                                        network
+                                        (Just ( port_, server.osProps.uuid ))
+                                        Nothing
+                                        (Helpers.automaticFloatingIpChosen server.osProps.details)
 
                                 UseExistingFloatingIp ipUuid ->
                                     Rest.Neutron.requestAssignFloatingIp project port_ ipUuid
@@ -803,21 +811,6 @@ stepServerGuacamoleAuth time maybeUserAppProxy project server =
 serverIsActiveEnough : Server -> Bool
 serverIsActiveEnough server =
     List.member server.osProps.details.openstackStatus [ OSTypes.ServerActive, OSTypes.ServerPassword, OSTypes.ServerRescue, OSTypes.ServerVerifyResize ]
-
-
-{-| Server is considered new if it was created in the last 5 minutes
--}
-serverIsNew : Server -> Time.Posix -> Bool
-serverIsNew server time =
-    let
-        fiveMinutesOfMillis =
-            5 * 60 * 1000
-
-        serverAgeMillis =
-            Time.posixToMillis time
-                - Time.posixToMillis server.osProps.details.created
-    in
-    serverAgeMillis < fiveMinutesOfMillis
 
 
 doNothing : Project -> ( Project, Cmd SharedMsg )

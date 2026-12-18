@@ -41,6 +41,7 @@ type SharedMsg
     | Logout
     | Batch (List SharedMsg)
     | RequestUnscopedToken OSTypes.OpenstackLogin
+    | RetryUnscopedToken OSTypes.OpenstackLogin HttpErrorWithBody
     | StartCredentialFileLoginChain (List Types.LoginIntent.LoginIntent)
     | ReceiveCredentialFileLoginToken Int Types.LoginIntent.LoginIntent (Result HttpErrorWithBody ( Http.Metadata, String ))
     | ReceiveProjectScopedToken OSTypes.KeystoneUrl (Maybe OSTypes.ApplicationCredential) (Maybe OSTypes.RegionId) HelperTypes.TokenRequestOrigin ( Http.Metadata, String )
@@ -233,7 +234,8 @@ type ServerSpecificMsgConstructor
     | ResetServerAction
     | ReceiveConsoleUrl (Result HttpErrorWithBody OSTypes.ConsoleUrl)
     | ReceiveDeleteServer ErrorContext (Result HttpErrorWithBody ())
-    | ReceiveCreateServerFloatingIp ErrorContext (Result HttpErrorWithBody OSTypes.FloatingIp)
+      -- The Bool says whether the Automatic floating IP option made the request, rather than the user
+    | ReceiveCreateServerFloatingIp Bool ErrorContext (Result HttpErrorWithBody OSTypes.FloatingIp)
     | ReceiveAssignServerFloatingIp OSTypes.FloatingIp
     | ReceiveServerPassphrase OSTypes.ServerPassword
     | ReceiveSetServerName ErrorContext (Result HttpErrorWithBody String)
