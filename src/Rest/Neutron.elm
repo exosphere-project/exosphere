@@ -190,8 +190,11 @@ requestPorts project =
         )
 
 
-requestCreateFloatingIp : Project -> OSTypes.Network -> Maybe ( OSTypes.Port, OSTypes.ServerUuid ) -> Maybe OSTypes.IpAddressValue -> Cmd SharedMsg
-requestCreateFloatingIp project network maybePortServerUuid maybeIp =
+{-| Create a floating IP, for a server's port if given. `byAutomatic` says whether the server's Automatic floating
+IP option made the request, rather than the user.
+-}
+requestCreateFloatingIp : Project -> OSTypes.Network -> Maybe ( OSTypes.Port, OSTypes.ServerUuid ) -> Maybe OSTypes.IpAddressValue -> Bool -> Cmd SharedMsg
+requestCreateFloatingIp project network maybePortServerUuid maybeIp byAutomatic =
     let
         requestBody =
             Encode.object
@@ -227,7 +230,7 @@ requestCreateFloatingIp project network maybePortServerUuid maybeIp =
                     case maybePortServerUuid of
                         Just ( _, serverUuid ) ->
                             ServerMsg serverUuid <|
-                                ReceiveCreateServerFloatingIp errorContext result
+                                ReceiveCreateServerFloatingIp byAutomatic errorContext result
 
                         Nothing ->
                             ReceiveCreateProjectFloatingIp errorContext result
@@ -877,12 +880,13 @@ networksDecoder =
 
 networkDecoder : Decode.Decoder OSTypes.Network
 networkDecoder =
-    Decode.map5 OSTypes.Network
+    Decode.map6 OSTypes.Network
         (Decode.field "id" Decode.string)
         (Decode.field "name" Decode.string)
         (Decode.field "admin_state_up" Decode.bool)
         (Decode.field "status" Decode.string)
         (Decode.field "router:external" Decode.bool)
+        (Decode.field "shared" Decode.bool)
 
 
 floatingIpsDecoder : Decode.Decoder (List OSTypes.FloatingIp)
@@ -931,7 +935,7 @@ portsDecoder =
 
 portDecoder : Decode.Decoder OSTypes.Port
 portDecoder =
-    Decode.map5 OSTypes.Port
+    Decode.map7 OSTypes.Port
         (Decode.field "id" Decode.string)
         (Decode.field "device_id" Decode.string)
         (Decode.field "admin_state_up" Decode.bool)
@@ -939,6 +943,8 @@ portDecoder =
         (Decode.field "fixed_ips"
             (Decode.list (Decode.field "ip_address" Decode.string))
         )
+        (Decode.field "network_id" Decode.string)
+        (Decode.field "device_owner" Decode.string)
 
 
 securityGroupsDecoder : Decode.Decoder (List OSTypes.SecurityGroup)

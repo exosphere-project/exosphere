@@ -19,6 +19,7 @@ import OpenStack.DnsRecordSet
 import OpenStack.ServerNameValidator exposing (serverNameValidator)
 import OpenStack.ServerVolumes exposing (serverCanHaveVolumeAttached)
 import OpenStack.Types as OSTypes
+import Orchestration.Helpers
 import Page.ServerResourceUsageAlerts
 import Page.ServerResourceUsageCharts
 import Route
@@ -376,6 +377,7 @@ serverDetail_ context project ( currentTime, timeZone ) model server =
                 [ renderIpAddresses
                     context
                     project
+                    currentTime
                     server
                 , VH.compactKVSubRow "Username" usernameView
                 , VH.compactKVSubRow "Passphrase"
@@ -2058,8 +2060,8 @@ resourceUsageCharts context currentTimeAndZone server maybeServerResourceQtys =
                                 ]
 
 
-renderIpAddresses : View.Types.Context -> Project -> Server -> Element.Element Msg
-renderIpAddresses context project server =
+renderIpAddresses : View.Types.Context -> Project -> Time.Posix -> Server -> Element.Element Msg
+renderIpAddresses context project currentTime server =
     let
         disableWhenTransitioning value =
             if
@@ -2115,14 +2117,19 @@ renderIpAddresses context project server =
                         noFloatingIpAssignButton
 
                     ( True, _ ) ->
-                        -- Floating IP is not yet created as part of server launch, but it might be soon.
-                        [ Element.text <|
-                            String.join " "
-                                [ "No"
-                                , context.localization.floatingIpAddress
-                                , "yet, please wait."
-                                ]
-                        ]
+                        if Orchestration.Helpers.serverIsNew server currentTime then
+                            -- Floating IP is not yet created as part of server launch, but it might be soon.
+                            [ Element.text <|
+                                String.join " "
+                                    [ "No"
+                                    , context.localization.floatingIpAddress
+                                    , "yet, please wait."
+                                    ]
+                            ]
+
+                        else
+                            -- Past its first minutes, the orchestrator no longer assigns one, so let the user do it.
+                            noFloatingIpAssignButton
 
                     ( False, _ ) ->
                         -- We're not currently waiting for automatic floating IP assignment.

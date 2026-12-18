@@ -1,4 +1,4 @@
-module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp)
+module Page.ServerCreate exposing (KeypairCheck(..), LeftOutOfLink(..), Model, Msg(..), applyFormFields, awaitingNetworks, externalNetworkNoticeText, floatingIpOptionForNetwork, forgetChangedLinkCopy, formFields, init, keypairCheck, linkCopyMessage, routeParams, routeParamsWithKeypair, shareParams, sharedLinkLeavesOut, update, view, withDefaultKeypair, withDefaultSecurityGroup, withFormDefault, withFormDefaults, withLinkCopy, withOfferedFloatingIp, withRootDiskChoice, withRootDiskDefault)
 
 import Dict exposing (Dict)
 import Element
@@ -85,7 +85,7 @@ type Msg
     | GotVolSizeTextInput (Maybe NumericTextInput)
     | GotUserDataTemplate String
     | GotNetworks
-    | GotFlavors
+    | GotFlavorsImagesOrVolumeQuota
     | GotNetworkUuid (Maybe OSTypes.NetworkUuid)
     | GotAutoAllocatedNetwork OSTypes.NetworkUuid
     | GotShowAdvancedOptions Bool
@@ -140,6 +140,7 @@ init context project params =
     initialForm context project params
         |> withFormDefaults
         |> applyFormFields (RDPP.toMaybe project.flavors) params.formFields
+        |> withRootDiskDefault project
         |> withLoadedSecurityGroups
         |> withLoadedKeypairs
         |> withLoadedFloatingIps
@@ -154,6 +155,7 @@ initialForm context project { imageUuid, imageName, restrictFlavorIds, deployGua
     , count = 1
     , selectedFlavor = DefaultFlavorSelection
     , volSizeTextInput = Nothing
+    , rootDiskChosen = False
     , userDataTemplate = cloudInitUserDataTemplate
     , networkUuid = Nothing
     , showAdvancedOptions = False
@@ -217,6 +219,12 @@ keypairFormFieldKey =
 floatingIpFormFieldKey : String
 floatingIpFormFieldKey =
     "floatingip"
+
+
+volumeFormFieldKey : String
+volumeFormFieldKey =
+    {- @nonlocalized -}
+    "volume"
 
 
 {-| The form as a link for other people to open: `routeParams` without the user's own SSH key or a
@@ -589,7 +597,7 @@ formFieldCodecs =
                     ( _, Nothing ) ->
                         { model | requestedFlavorId = Just value }
       }
-    , { key = {- @nonlocalized -} "volume"
+    , { key = volumeFormFieldKey
       , encode =
             \model ->
                 model.volSizeTextInput
@@ -605,15 +613,22 @@ formFieldCodecs =
                                 BlankNumericTextInput ->
                                     ""
                         )
+                    -- No volume: the flavor's own root disk. An empty value is an emptied size box, as it always was.
+                    |> Maybe.withDefault "none"
+                    |> Just
       , decode =
             \_ value model ->
-                -- Read the size as the box reads a typed one, so an empty value blocks Create rather than
+                -- Read a size as the box reads a typed one, so an empty value blocks Create rather than
                 -- creating no volume. The volume quota is unknown here, so a size over it reads as valid,
                 -- but it still blocks Create: it leaves the quota room for no instances.
-                { model
-                    | volSizeTextInput =
+                withRootDiskChoice
+                    (if value == "none" then
+                        Nothing
+
+                     else
                         Just (NumericTextInput.validate (rootDiskSizeInputParams Nothing Nothing) value |> Tuple.first)
-                }
+                    )
+                    model
       }
     , { key = "network"
       , encode = .networkUuid
@@ -950,10 +965,13 @@ updateForm msg { viewContext } project model =
                 -- still unchecked when Create is pressed is treated as one the project does not offer.
                 checkedModel =
                     withOfferedFloatingIp (offeredFloatingIpUuids project) { model | createServerAttempted = True }
+
+                requestedModel =
+                    { checkedModel | floatingIpCreationOption = floatingIpOptionForNetwork project netUuid checkedModel.floatingIpCreationOption }
             in
             ( checkedModel
             , Cmd.none
-            , SharedMsg.ProjectMsg (GetterSetters.projectIdentifier project) (SharedMsg.RequestCreateServer checkedModel netUuid flavorId)
+            , SharedMsg.ProjectMsg (GetterSetters.projectIdentifier project) (SharedMsg.RequestCreateServer requestedModel netUuid flavorId)
             )
 
         GotFlavorId flavorId ->
@@ -963,10 +981,15 @@ updateForm msg { viewContext } project model =
                     ( model, Cmd.none, SharedMsg.NoOp )
 
                 Just flavor ->
-                    ( enforceQuotaCompliance viewContext project { model | selectedFlavor = WithSelectedFlavor flavor }, Cmd.none, SharedMsg.NoOp )
+                    ( { model | selectedFlavor = WithSelectedFlavor flavor }
+                        |> withRootDiskDefault project
+                        |> enforceQuotaCompliance viewContext project
+                    , Cmd.none
+                    , SharedMsg.NoOp
+                    )
 
         GotVolSizeTextInput maybeVolSizeInput ->
-            ( enforceQuotaCompliance viewContext project { model | volSizeTextInput = maybeVolSizeInput }, Cmd.none, SharedMsg.NoOp )
+            ( enforceQuotaCompliance viewContext project (withRootDiskChoice maybeVolSizeInput model), Cmd.none, SharedMsg.NoOp )
 
         GotUserDataTemplate userData ->
             ( { model | userDataTemplate = userData }, Cmd.none, SharedMsg.NoOp )
@@ -984,14 +1007,19 @@ updateForm msg { viewContext } project model =
             else
                 ( model, Cmd.none, SharedMsg.NoOp )
 
-        GotFlavors ->
-            -- SharedModel just updated with new flavors, so a flavor the page URL asked for can be found.
-            case ( model.requestedFlavorId, RDPP.toMaybe project.flavors ) of
-                ( Just flavorId, Just flavors ) ->
-                    ( resolveRequestedFlavor flavors flavorId model, Cmd.none, SharedMsg.NoOp )
+        GotFlavorsImagesOrVolumeQuota ->
+            -- SharedModel just updated with new flavors, images or volume quota, so a flavor the page URL asked for
+            -- can be found, and the root disk default, which depends on all three, can be chosen.
+            let
+                withRequestedFlavor =
+                    case ( model.requestedFlavorId, RDPP.toMaybe project.flavors ) of
+                        ( Just flavorId, Just flavors ) ->
+                            resolveRequestedFlavor flavors flavorId model
 
-                _ ->
-                    ( model, Cmd.none, SharedMsg.NoOp )
+                        _ ->
+                            model
+            in
+            ( withRootDiskDefault project withRequestedFlavor, Cmd.none, SharedMsg.NoOp )
 
         GotNetworkUuid maybeNetworkUuid ->
             ( { model | networkUuid = maybeNetworkUuid }, Cmd.none, SharedMsg.NoOp )
@@ -1236,6 +1264,47 @@ maxCreatableCount context project model flavor computeQuota volumeQuota =
         |> Maybe.withDefault countAvailPerApp
 
 
+{-| Until the user or the page URL chooses a root disk option, choose it for them, and record it as the
+field's default so the page's own choice stays out of the URL.
+
+Nova's default policy refuses image-backed servers on flavors with no root disk, so these get a custom disk size large enough for the image, within the volume capacity left. Other flavors, and zero-disk flavors when no size fits, get the image default.
+
+-}
+withRootDiskDefault : Project -> Model -> Model
+withRootDiskDefault project model =
+    if model.rootDiskChosen then
+        model
+
+    else
+        withFormDefault volumeFormFieldKey
+            { model
+                | volSizeTextInput =
+                    case ( getSelectedFlavorMaybe model project.flavors, RDPP.toMaybe project.volumeQuota ) of
+                        ( Just flavor, Just volumeQuota ) ->
+                            if flavor.disk_root == 0 && canLaunchVolBacked (max 2 (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)) volumeQuota then
+                                Just <| ValidNumericTextInput (customDiskSizeDefaultGb project model volumeQuota)
+
+                            else
+                                Nothing
+
+                        _ ->
+                            Nothing
+            }
+
+
+{-| Take a root disk option that the user or the page URL chose. The page URL keeps it even when it matches the
+size the form would choose, since that size moves with the image and the volume quota left, so a link without it
+could open with a different size.
+-}
+withRootDiskChoice : Maybe NumericTextInput -> Model -> Model
+withRootDiskChoice volSizeTextInput model =
+    { model
+        | volSizeTextInput = volSizeTextInput
+        , rootDiskChosen = True
+        , defaultFormFields = Dict.remove volumeFormFieldKey model.defaultFormFields
+    }
+
+
 view : View.Types.Context -> Project -> Time.Posix -> Model -> Element.Element Msg
 view context project currentTime model =
     let
@@ -1267,13 +1336,25 @@ view context project currentTime model =
                 Nothing ->
                     []
 
+        createAwaitsNetworks =
+            awaitingNetworks project.networks model.networkUuid
+
+        networksLoadingGuidance =
+            "Loading networks, please wait a moment."
+
         maybeNetworkGuidance =
             case Helpers.newServerNetworkOptions project of
                 NetworksLoading ->
-                    Just "Loading networks, please wait a moment."
+                    Just networksLoadingGuidance
 
                 AutoSelectedNetwork _ ->
-                    Nothing
+                    -- The network list may still be loading after the auto-allocated network arrives, and Create
+                    -- waits for it while the form holds a network
+                    if createAwaitsNetworks then
+                        Just networksLoadingGuidance
+
+                    else
+                        Nothing
 
                 ManualNetworkSelection ->
                     case model.networkUuid of
@@ -1375,9 +1456,14 @@ view context project currentTime model =
                         ( Nothing, False ) ->
                             case model.networkUuid of
                                 Just netUuid ->
-                                    ( Just <| GotCreateServerButtonPressed netUuid flavor.id
-                                    , Nothing
-                                    )
+                                    if createAwaitsNetworks then
+                                        -- The network guidance says the networks are loading
+                                        ( Nothing, Nothing )
+
+                                    else
+                                        ( Just <| GotCreateServerButtonPressed netUuid flavor.id
+                                        , Nothing
+                                        )
 
                                 _ ->
                                     let
@@ -1691,6 +1777,7 @@ view context project currentTime model =
                             , userDataInput context model
                             ]
                        )
+            , externalNetworkNotice context project model
             , renderNetworkGuidance
             , securityGroupCollisionWarning context project
             , Element.row
@@ -1816,6 +1903,27 @@ view context project currentTime model =
         ]
 
 
+defaultVolSizeGB : Int
+defaultVolSizeGB =
+    10
+
+
+{-| The custom disk size the form suggests: large enough for the image, within the volume capacity left.
+-}
+customDiskSizeDefaultGb : Project -> Model -> OSTypes.VolumeQuota -> Int
+customDiskSizeDefaultGb project model volumeQuota =
+    let
+        sizeGb =
+            max defaultVolSizeGB (minimumImageSizeGb project model.imageUuid |> Maybe.withDefault 0)
+    in
+    case OSQuotas.volumeQuotaAvail volumeQuota |> Tuple.second of
+        OSTypes.Limit sizeGbAvail ->
+            min sizeGbAvail sizeGb
+
+        OSTypes.Unlimited ->
+            sizeGb
+
+
 {-| The root disk size box, given the most GB the volume quota leaves and the size to suggest.
 -}
 rootDiskSizeInputParams : Maybe Int -> Maybe Int -> NumericTextInputParams
@@ -1828,8 +1936,10 @@ rootDiskSizeInputParams maxVal defaultVal =
     }
 
 
-volBackedPrompt : Project -> View.Types.Context -> Model -> OSTypes.VolumeQuota -> OSTypes.Flavor -> Element.Element Msg
-volBackedPrompt project context model volumeQuota flavor =
+{-| Whether the volume quota leaves room for a volume-backed root disk of at least the given size in GB.
+-}
+canLaunchVolBacked : Int -> OSTypes.VolumeQuota -> Bool
+canLaunchVolBacked minimumSizeGb volumeQuota =
     let
         ( volumeCountAvail, volumeSizeGbAvail ) =
             OSQuotas.volumeQuotaAvail volumeQuota
@@ -1845,20 +1955,20 @@ volBackedPrompt project context model volumeQuota flavor =
         canLaunchVolBackedSizeGb =
             case volumeSizeGbAvail of
                 OSTypes.Limit l ->
-                    l >= 2
+                    l >= minimumSizeGb
 
                 OSTypes.Unlimited ->
                     True
-
-        canLaunchVolBacked =
-            canLaunchVolBackedCount && canLaunchVolBackedSizeGb
-
-        defaultVolSizeGB =
-            10
     in
+    canLaunchVolBackedCount && canLaunchVolBackedSizeGb
+
+
+volBackedPrompt : Project -> View.Types.Context -> Model -> OSTypes.VolumeQuota -> OSTypes.Flavor -> Element.Element Msg
+volBackedPrompt project context model volumeQuota flavor =
     Element.column [ Element.spacing spacer.px12 ]
         [ Text.strong "Choose a root disk size"
-        , if canLaunchVolBacked then
+        , -- The size box's own minimum. A size too small for the image is left to `compareDiskSize` to report.
+          if canLaunchVolBacked 2 volumeQuota then
             let
                 flavorRootDiskSize =
                     flavor.disk_root
@@ -1890,7 +2000,7 @@ volBackedPrompt project context model volumeQuota flavor =
                         let
                             newVolSizeTextInput =
                                 if new then
-                                    Just <| ValidNumericTextInput defaultVolSizeGB
+                                    Just <| ValidNumericTextInput (customDiskSizeDefaultGb project model volumeQuota)
 
                                 else
                                     Nothing
@@ -1936,6 +2046,9 @@ volBackedPrompt project context model volumeQuota flavor =
 
             Just volSizeTextInput ->
                 let
+                    ( _, volumeSizeGbAvail ) =
+                        OSQuotas.volumeQuotaAvail volumeQuota
+
                     defaultVolNumericInputParams =
                         rootDiskSizeInputParams
                             (case volumeSizeGbAvail of
@@ -2605,6 +2718,96 @@ skipOperatingSystemUpdatesPicker context model =
         ]
 
 
+{-| The network, if it is external (`router:external`). An instance on such a network gets its address straight
+from it, so a floating IP doesn't apply. That address is often public, but some provider networks hand out private ones.
+-}
+externalNetwork : Project -> Maybe OSTypes.NetworkUuid -> Maybe OSTypes.Network
+externalNetwork project maybeNetworkUuid =
+    maybeNetworkUuid
+        |> Maybe.andThen
+            (\networkUuid ->
+                RDPP.withDefault [] project.networks
+                    |> List.filter (\network -> network.uuid == networkUuid && network.isExternal)
+                    |> List.head
+            )
+
+
+{-| The floating IP option Create asks for on the given network: none on an external network, whatever the
+form holds, since the instance gets its address straight from it.
+-}
+floatingIpOptionForNetwork : Project -> OSTypes.NetworkUuid -> FloatingIpOption -> FloatingIpOption
+floatingIpOptionForNetwork project networkUuid floatingIpOption =
+    case externalNetwork project (Just networkUuid) of
+        Just _ ->
+            DoNotUseFloatingIp
+
+        Nothing ->
+            floatingIpOption
+
+
+{-| Whether Create waits for the project's networks to load before it can use the network the form holds. A link can
+choose a network before they load, and only they say whether it is external, where the form shows a notice and Create
+asks for no floating IP. Networks loaded earlier don't settle it if they lack the form's network and a refresh is under
+way, since the network may be new. If they fail to load, Create doesn't wait, and the form can't show the notice.
+-}
+awaitingNetworks : RDPP.RemoteDataPlusPlus error (List OSTypes.Network) -> Maybe OSTypes.NetworkUuid -> Bool
+awaitingNetworks networks networkUuid =
+    case ( networkUuid, networks.data, networks.refreshStatus ) of
+        ( Just _, RDPP.DontHave, RDPP.Loading ) ->
+            True
+
+        ( Just _, RDPP.DontHave, RDPP.NotLoading Nothing ) ->
+            True
+
+        ( Just uuid, RDPP.DoHave loadedNetworks _, RDPP.Loading ) ->
+            not (List.any (\network_ -> network_.uuid == uuid) loadedNetworks)
+
+        _ ->
+            False
+
+
+floatingIpDoesNotApplyText : View.Types.Context -> String
+floatingIpDoesNotApplyText context =
+    String.join " "
+        [ Helpers.String.capitalizeWord (Helpers.String.indefiniteArticle context.localization.floatingIpAddress)
+        , context.localization.floatingIpAddress
+        , "doesn't apply on this network."
+        ]
+
+
+{-| Say when the chosen network is external, whether Exosphere or the user chose it. It shows outside the
+advanced options, where the network and floating IP pickers are, so the user sees it before creating.
+-}
+externalNetworkNotice : View.Types.Context -> Project -> Model -> Element.Element Msg
+externalNetworkNotice context project model =
+    case externalNetwork project model.networkUuid of
+        Just network ->
+            Alert.alert []
+                context.palette
+                { state = Alert.Info
+                , showIcon = True
+                , showContainer = True
+                , content = Element.paragraph [] [ Element.text (externalNetworkNoticeText context.localization network) ]
+                }
+
+        Nothing ->
+            Element.none
+
+
+externalNetworkNoticeText : HelperTypes.Localization -> OSTypes.Network -> String
+externalNetworkNoticeText localization network =
+    String.concat
+        [ localization.virtualComputer |> Helpers.String.pluralize |> Helpers.String.capitalizeWord
+        , " on "
+        , VH.resourceName (Just network.name) network.uuid
+        , " get their IP address straight from this external network, so "
+        , Helpers.String.indefiniteArticle localization.floatingIpAddress
+        , " "
+        , localization.floatingIpAddress
+        , " doesn't apply. If that address is public, they can be reached from the internet."
+        ]
+
+
 networkPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 networkPicker context project model =
     let
@@ -2683,6 +2886,21 @@ networkPicker context project model =
 
 floatingIpPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
 floatingIpPicker context project model =
+    case externalNetwork project model.networkUuid of
+        Just _ ->
+            Element.column
+                [ Element.spacing spacer.px12 ]
+                [ Text.strong <|
+                    Helpers.String.toTitleCase context.localization.floatingIpAddress
+                , Element.paragraph [] [ Element.text (floatingIpDoesNotApplyText context) ]
+                ]
+
+        Nothing ->
+            floatingIpOptionPicker context project model
+
+
+floatingIpOptionPicker : View.Types.Context -> Project -> Model -> Element.Element Msg
+floatingIpOptionPicker context project model =
     let
         optionPicker =
             let
@@ -3280,18 +3498,23 @@ userDataInput context model =
         ]
 
 
+minimumImageSizeGb : Project -> OSTypes.ImageUuid -> Maybe Int
+minimumImageSizeGb project imageUuid =
+    Maybe.map
+        (\image ->
+            Basics.max
+                (image.size |> Maybe.withDefault 0 |> Helpers.Units.bytesToGiB)
+                (image.minDiskGB |> Maybe.withDefault 0)
+        )
+        (GetterSetters.imageLookup project imageUuid)
+
+
 compareDiskSize : Project -> Model -> Helpers.ValidationResult.ValidationResult Int
 compareDiskSize project model =
     let
         minimumImageSize : Maybe Int
         minimumImageSize =
-            Maybe.map
-                (\image ->
-                    Basics.max
-                        (image.size |> Maybe.withDefault 0 |> Helpers.Units.bytesToGiB)
-                        (image.minDiskGB |> Maybe.withDefault 0)
-                )
-                (GetterSetters.imageLookup project model.imageUuid)
+            minimumImageSizeGb project model.imageUuid
 
         selectedDiskSize : Maybe Int
         selectedDiskSize =

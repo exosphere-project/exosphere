@@ -1,12 +1,16 @@
 module Helpers.Helpers exposing
     ( alwaysRegex
     , appVersionUpdateBanner
+    , automaticFloatingIpChosen
+    , automaticFloatingIpOption
     , currentAppVersion
     , decodeFloatingIpOption
+    , floatingIpRefusalSettlesAutomatic
     , getNewFloatingIpOption
     , hiddenActionContexts
     , httpErrorToString
     , httpErrorWithBodyToString
+    , ipv4AddressInRfc1918Space
     , isAppUpdateAvailable
     , latestAppVersion
     , lookupUsername
@@ -24,6 +28,7 @@ module Helpers.Helpers exposing
     , serverOrigin
     , serverResourceQtys
     , serviceCatalogToEndpoints
+    , sharedExternalNetworkOptions
     , specialActionContexts
     , stringIsUuidOrDefault
     , stripTimeSinceBootFromLogLine
@@ -43,6 +48,7 @@ import Json.Decode as Decode
 import Json.Encode
 import List.Extra
 import Maybe.Extra
+import OpenStack.Error
 import OpenStack.Types as OSTypes
 import Parser exposing ((|.))
 import Regex
@@ -303,15 +309,18 @@ getNewFloatingIpOption project osServer floatingIpOption =
         case floatingIpOption of
             Automatic ->
                 if isDoneBuilding && hasPort then
-                    if
-                        GetterSetters.getServerFixedIps project osServer.uuid
-                            |> List.map ipv4AddressInRfc1918Space
-                            |> List.member (Ok HelperTypes.PublicNonRfc1918Space)
-                    then
-                        DoNotUseFloatingIp
-
-                    else
-                        UseFloatingIp CreateNewFloatingIp Attemptable
+                    let
+                        networks =
+                            RDPP.withDefault [] project.networks
+                    in
+                    GetterSetters.getServerPorts project osServer.uuid
+                        |> List.concatMap
+                            (\port_ ->
+                                List.map
+                                    (\ip -> ( ip, List.Extra.find (\network -> network.uuid == port_.networkUuid) networks ))
+                                    port_.fixedIps
+                            )
+                        |> automaticFloatingIpOption (RDPP.withDefault [] project.ports)
 
                 else
                     Automatic
@@ -332,6 +341,96 @@ getNewFloatingIpOption project osServer floatingIpOption =
                 DoNotUseFloatingIp
 
 
+{-| Decide the Automatic floating IP option from a server's fixed IPs, each with the network it is on if known, and the ports the project can see.
+
+A server with an address on an external network gets no floating IP, since Neutron can only attach one to a port behind a router, and an external network's subnet isn't expected to have one. Otherwise, a server with only private addresses gets a floating IP. A public address is assumed reachable as it is, so the server gets none, except on a network that is neither shared nor external and has a router interface port. That combination is assumed to mean the public-range subnet sits behind the project's router, as on Infomaniak's auto-allocated network, so the server gets one. When the router's interface port isn't visible to the project, for example on a router an admin owns, a public address gets no floating IP. While the network of a public address is unknown, keep waiting.
+
+-}
+automaticFloatingIpOption : List OSTypes.Port -> List ( OSTypes.IpAddressValue, Maybe OSTypes.Network ) -> FloatingIpOption
+automaticFloatingIpOption projectPorts fixedIps =
+    let
+        publicAddressNetworks =
+            fixedIps
+                |> List.filter (\( ip, _ ) -> ipv4AddressInRfc1918Space ip == Ok HelperTypes.PublicNonRfc1918Space)
+                |> List.map Tuple.second
+
+        -- Any router interface on the network counts, but Neutron needs one on the address's own IPv4 subnet
+        -- (`get_router_for_floatingip` in neutron/db/l3_db.py). On a network whose router serves only another
+        -- subnet, Neutron refuses the floating IP with ExternalGatewayForFloatingIPNotFound, and Automatic then
+        -- settles on no floating IP. Matching by subnet would be exact, but on Infomaniak the only router port the
+        -- project sees is on the network's IPv6 subnet, so it would miss the network this check was made for.
+        hasRouterInterface network =
+            List.any
+                (\port_ ->
+                    (port_.networkUuid == network.uuid)
+                        && List.member port_.deviceOwner
+                            [ "network:router_interface"
+                            , "network:router_interface_distributed"
+                            , "network:ha_router_replicated_interface"
+                            ]
+                )
+                projectPorts
+
+        reachableWithoutFloatingIp maybeNetwork =
+            case maybeNetwork of
+                Just network ->
+                    network.isShared || network.isExternal || not (hasRouterInterface network)
+
+                Nothing ->
+                    False
+
+        onExternalNetwork ( _, maybeNetwork ) =
+            Maybe.map .isExternal maybeNetwork == Just True
+    in
+    if List.any onExternalNetwork fixedIps || List.any reachableWithoutFloatingIp publicAddressNetworks then
+        DoNotUseFloatingIp
+
+    else if List.member Nothing publicAddressNetworks then
+        Automatic
+
+    else
+        UseFloatingIp CreateNewFloatingIp Attemptable
+
+
+{-| Whether the user chose the Automatic floating IP option for a server, as its `exoFloatingIpOption` metadata records
+it. The option in the model can't tell: polling the server resolves Automatic once its ports and networks load, which
+can happen before Exosphere asks Neutron for the floating IP.
+-}
+automaticFloatingIpChosen : OSTypes.ServerDetails -> Bool
+automaticFloatingIpChosen serverDetails =
+    decodeFloatingIpOption serverDetails == Automatic
+
+
+{-| Whether Neutron's refusal of a floating IP that Automatic asked for settles Automatic on none, logged instead of
+shown. Only when Neutron found no router from the port's subnet to the external network, and the server has a public
+IPv4 address, which Automatic otherwise takes as reachable without a floating IP. A server with only private addresses
+keeps the error: a router may connect its subnet to another external network than the one Exosphere picked, and without
+a floating IP nobody can reach it.
+-}
+floatingIpRefusalSettlesAutomatic : Bool -> List OSTypes.IpAddressValue -> Types.Error.HttpErrorWithBody -> Bool
+floatingIpRefusalSettlesAutomatic byAutomatic fixedIps httpError =
+    byAutomatic
+        && OpenStack.Error.isExternalGatewayForFloatingIpNotFound httpError
+        && List.any isGlobalIpv4Address fixedIps
+
+
+{-| An IPv4 address outside RFC 1918's private ranges and also outside the other ranges the internet doesn't route to:
+the shared address space for carrier-grade NAT (100.64.0.0/10, RFC 6598), link-local (169.254.0.0/16) and loopback
+(127.0.0.0/8).
+-}
+isGlobalIpv4Address : OSTypes.IpAddressValue -> Bool
+isGlobalIpv4Address ipValue =
+    case List.map String.toInt (String.split "." ipValue) of
+        [ Just octet1, Just octet2, Just _, Just _ ] ->
+            (ipv4AddressInRfc1918Space ipValue == Ok HelperTypes.PublicNonRfc1918Space)
+                && not (octet1 == 100 && 64 <= octet2 && octet2 <= 127)
+                && not (octet1 == 169 && octet2 == 254)
+                && (octet1 /= 127)
+
+        _ ->
+            False
+
+
 ipv4AddressInRfc1918Space : OSTypes.IpAddressValue -> Result String HelperTypes.IPv4AddressPublicRoutability
 ipv4AddressInRfc1918Space ipValue =
     let
@@ -342,7 +441,7 @@ ipv4AddressInRfc1918Space ipValue =
         [ Just octet1, Just octet2, Just _, Just _ ] ->
             if
                 (octet1 == 10)
-                    || (octet1 == 172 && (16 <= octet2 || octet2 <= 31))
+                    || (octet1 == 172 && (16 <= octet2 && octet2 <= 31))
                     || (octet1 == 192 && octet2 == 168)
             then
                 Ok HelperTypes.PrivateRfc1918Space
@@ -499,7 +598,7 @@ newServerNetworkOptions project =
             -- We haven't gotten auto-allocated network yet, say "loading" anyway
             NetworksLoading
 
-        ( RDPP.DontHave, RDPP.NotLoading (Just _) ) ->
+        ( RDPP.DontHave, RDPP.NotLoading (Just ( autoAllocationError, _ )) ) ->
             -- auto-allocation API call failed, so look through list of networks
             let
                 projectNets =
@@ -535,12 +634,50 @@ newServerNetworkOptions project =
                                     NetworksLoading
 
                                 ( RDPP.NotLoading _, [] ) ->
-                                    NoneAvailable
+                                    sharedExternalNetworkOptions autoAllocationError (RDPP.withDefault [] project.networks)
 
                                 ( RDPP.NotLoading _, _ :: _ ) ->
                                     ManualNetworkSelection
                             )
                     )
+
+
+{-| Last resort when a project has no network of its own: a network that is both external and shared.
+
+Some clouds, like OVH, attach instances directly to such a network and give them public addresses. It is used
+only when Neutron answered the auto-allocation request by saying auto-allocation isn't available here, so a
+transient failure never puts a new instance on a cloud's public network.
+
+-}
+sharedExternalNetworkOptions : Types.Error.HttpErrorWithBody -> List OSTypes.Network -> NewServerNetworkOptions
+sharedExternalNetworkOptions autoAllocationError networks =
+    if autoAllocationUnavailable autoAllocationError then
+        case
+            networks
+                |> List.filter (\n -> n.status == "ACTIVE" && n.adminStateUp && n.isExternal && n.isShared)
+        of
+            [] ->
+                NoneAvailable
+
+            [ network ] ->
+                AutoSelectedNetwork network.uuid
+
+            _ :: _ :: _ ->
+                ManualNetworkSelection
+
+    else
+        NoneAvailable
+
+
+{-| Whether Neutron's answer to an auto-allocation request means auto-allocation isn't available on this cloud.
+Neutron's auto-allocation service (neutron/services/auto\_allocate/) answers 409 when the cloud has no default
+external network or can't build the topology (`AutoAllocationFailure` is a `Conflict`), 404 when policy hides
+the topology, and 400 for a field it doesn't recognise. A cloud without the extension has no such URL, which
+also answers 404. A 5xx, a network error or a timeout says nothing about the cloud, so it doesn't count.
+-}
+autoAllocationUnavailable : Types.Error.HttpErrorWithBody -> Bool
+autoAllocationUnavailable { error } =
+    List.member error [ Http.BadStatus 400, Http.BadStatus 404, Http.BadStatus 409 ]
 
 
 customWorkflowPropsDecoder : Decode.Decoder CustomWorkflowSource

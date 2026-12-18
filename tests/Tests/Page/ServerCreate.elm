@@ -1,4 +1,4 @@
-module Tests.Page.ServerCreate exposing (formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, linkCopyMessageSuite, linkCopySuite, ownUrlSuite, sharedLinkSuite)
+module Tests.Page.ServerCreate exposing (externalNetworkSuite, formFieldsSuite, keypairCheckSuite, keypairUploadConfirmationSuite, linkCopyMessageSuite, linkCopySuite, ownUrlSuite, rootDiskDefaultSuite, sharedLinkSuite)
 
 import Dict
 import Expect
@@ -13,6 +13,7 @@ import Test exposing (Test, describe, test)
 import Time
 import Types.Defaults
 import Types.HelperTypes exposing (FloatingIpAssignmentStatus(..), FloatingIpOption(..), FloatingIpReuseOption(..), SelectedFlavor(..))
+import Types.Project exposing (Project, ProjectSecret(..))
 import Types.View exposing (ProjectViewConstructor(..), ViewState(..))
 import Url
 
@@ -58,6 +59,7 @@ untouchedForm =
         , count = 1
         , selectedFlavor = DefaultFlavorSelection
         , volSizeTextInput = Nothing
+        , rootDiskChosen = False
         , userDataTemplate = "#cloud-config\n"
         , networkUuid = Nothing
         , showAdvancedOptions = False
@@ -107,9 +109,10 @@ formFieldsSuite =
                 [ ( "name", { untouchedForm | serverName = "web 1+é" } )
                 , ( "count", { untouchedForm | count = 3 } )
                 , ( "flavor", { untouchedForm | selectedFlavor = WithSelectedFlavor bigFlavor } )
-                , ( "volume size", { untouchedForm | volSizeTextInput = Just (ValidNumericTextInput 40) } )
-                , ( "an emptied volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "") } )
-                , ( "an invalid volume size", { untouchedForm | volSizeTextInput = Just (InvalidNumericTextInput "4x") } )
+                , ( "volume size", Page.ServerCreate.withRootDiskChoice (Just (ValidNumericTextInput 40)) untouchedForm )
+                , ( "an emptied volume size", Page.ServerCreate.withRootDiskChoice (Just (InvalidNumericTextInput "")) untouchedForm )
+                , ( "an invalid volume size", Page.ServerCreate.withRootDiskChoice (Just (InvalidNumericTextInput "4x")) untouchedForm )
+                , ( "the flavor's own root disk, chosen", Page.ServerCreate.withRootDiskChoice Nothing untouchedForm )
                 , ( "network", { untouchedForm | networkUuid = Just "net-1", showAdvancedOptions = True } )
                 , ( "no floating IP", { untouchedForm | floatingIpCreationOption = DoNotUseFloatingIp, showAdvancedOptions = True } )
                 , ( "a new floating IP", { untouchedForm | floatingIpCreationOption = UseFloatingIp CreateNewFloatingIp Unknown, showAdvancedOptions = True } )
@@ -586,4 +589,321 @@ linkCopyMessageSuite =
                 Expect.equal
                     "Couldn't copy the link. Copy it from the box below. Anyone already logged in to this project can use it to open this form with your current choices filled in. Each person who uses it creates their own instance."
                     (message False untouched)
+        ]
+
+
+{-| Data as it is once it has loaded.
+-}
+haveData : a -> RDPP.RemoteDataPlusPlus x a
+haveData data =
+    RDPP.setData (RDPP.DoHave data (Time.millisToPosix 0)) RDPP.empty
+
+
+diskFlavor : OSTypes.FlavorId -> Int -> OSTypes.Flavor
+diskFlavor id diskRootGb =
+    let
+        flavor_ =
+            flavor id 1
+    in
+    { flavor_ | disk_root = diskRootGb }
+
+
+zeroDiskFlavor : OSTypes.Flavor
+zeroDiskFlavor =
+    diskFlavor "zero-disk" 0
+
+
+flavorWithDisk : OSTypes.Flavor
+flavorWithDisk =
+    diskFlavor "with-disk" 20
+
+
+{-| An image that needs a 3 GB root disk.
+-}
+image : OSTypes.Image
+image =
+    { name = "Ubuntu"
+    , status = OSTypes.ImageActive
+    , uuid = "image-uuid"
+    , size = Nothing
+    , checksum = Nothing
+    , diskFormat = Nothing
+    , containerFormat = Nothing
+    , tags = []
+    , projectUuid = "project-uuid"
+    , visibility = OSTypes.ImagePublic
+    , additionalProperties = Dict.empty
+    , createdAt = Time.millisToPosix 0
+    , osDistro = Nothing
+    , osVersion = Nothing
+    , protected = False
+    , imageType = Nothing
+    , minDiskGB = Just 3
+    }
+
+
+{-| A project whose volume quota leaves the given number of GB, once the quota has arrived.
+-}
+project : Maybe Int -> Project
+project volumeGbAvail =
+    { secret = NoProjectSecret
+    , auth =
+        { catalog = []
+        , project = { name = "Project One", uuid = "project-uuid" }
+        , projectDomain = { name = "Default", uuid = "project-domain-uuid" }
+        , user = { name = "user-one", uuid = "user-uuid" }
+        , userDomain = { name = "Default", uuid = "user-domain-uuid" }
+        , expiresAt = Time.millisToPosix 0
+        , tokenValue = "token"
+        }
+    , region = Nothing
+    , endpoints =
+        { cinder = "https://openstack.example/cinder"
+        , glance = "https://openstack.example/glance"
+        , keystone = "https://openstack.example/keystone/v3"
+        , manila = Nothing
+        , nova = "https://openstack.example/nova"
+        , neutron = "https://openstack.example/neutron"
+        , placement = Nothing
+        , jetstream2Accounting = Nothing
+        , designate = Nothing
+        , swift = Nothing
+        , s3 = Nothing
+        }
+    , description = Nothing
+    , images = haveData [ image ]
+    , servers = RDPP.empty
+    , serverEvents = Dict.empty
+    , serverExoActions = Dict.empty
+    , serverSecurityGroups = Dict.empty
+    , serverVolumeAttachments = Dict.empty
+    , serverVolumeActions = Dict.empty
+    , serverActionRequestQueue = Dict.empty
+    , shares = RDPP.empty
+    , shareAccessRules = Dict.empty
+    , shareExportLocations = Dict.empty
+    , shareTypes = RDPP.empty
+    , objectStorageContainers = RDPP.empty
+    , objectStorageListings = Dict.empty
+    , objectStorageContainerMetadata = Dict.empty
+    , ec2Credentials = RDPP.empty
+    , objectStorageUploads = []
+    , flavors = haveData [ zeroDiskFlavor, flavorWithDisk ]
+    , keypairs = RDPP.empty
+    , volumes = RDPP.empty
+    , volumeSnapshots = RDPP.empty
+    , networks = RDPP.empty
+    , autoAllocatedNetworkUuid = RDPP.empty
+    , floatingIps = RDPP.empty
+    , dnsRecordSets = RDPP.empty
+    , ports = RDPP.empty
+    , securityGroups = RDPP.empty
+    , securityGroupActions = Dict.empty
+    , registeredLimits = RDPP.empty
+    , projectLimits = RDPP.empty
+    , projectUsages = RDPP.empty
+    , computeQuota = RDPP.empty
+    , volumeQuota =
+        case volumeGbAvail of
+            Just gb ->
+                haveData
+                    { volumes = { inUse = 0, limit = OSTypes.Limit 10 }
+                    , gigabytes = { inUse = 0, limit = OSTypes.Limit gb }
+                    }
+
+            Nothing ->
+                RDPP.empty
+    , networkQuota = RDPP.empty
+    , shareQuota = RDPP.empty
+    , serverImages = []
+    , jetstream2Allocations = RDPP.empty
+    , knownUsernames = Dict.empty
+    }
+
+
+{-| The form for an image that needs a 3 GB root disk, as `init` leaves it before the root disk default.
+-}
+formWithFlavor : SelectedFlavor -> Page.ServerCreate.Model
+formWithFlavor selectedFlavor =
+    { untouchedForm | imageUuid = image.uuid, imageName = image.name, selectedFlavor = selectedFlavor }
+
+
+rootDiskDefaultSuite : Test
+rootDiskDefaultSuite =
+    describe "Defaulting to a volume-backed root disk for a flavor with no root disk"
+        [ test "a zero-disk flavor preselected before the quota arrives gets a custom disk size once it arrives" <|
+            \() ->
+                formWithFlavor DefaultFlavorSelection
+                    |> Page.ServerCreate.withRootDiskDefault (project Nothing)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 10))
+        , test "a zero-disk flavor picked before the quota arrives gets a custom disk size once it arrives" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project Nothing)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 10))
+        , test "a user who picked the image default keeps it when the quota refreshes" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    -- What `update` does when the user picks the image default
+                    |> Page.ServerCreate.withRootDiskChoice Nothing
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal Nothing
+        , test "switching from a zero-disk flavor to one with a disk goes back to the image default" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> (\m -> { m | selectedFlavor = WithSelectedFlavor flavorWithDisk })
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal Nothing
+        , test "the custom disk size fits the volume capacity left" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 5))
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 5))
+        , test "no custom disk size when the capacity left is too small for the image" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 2))
+                    |> .volSizeTextInput
+                    |> Expect.equal Nothing
+        , test "the custom disk size grows to the image's minimum when the image arrives last" <|
+            \() ->
+                let
+                    withImages images =
+                        let
+                            project_ =
+                                project (Just 100)
+                        in
+                        { project_ | images = haveData images }
+                in
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (withImages [])
+                    |> Page.ServerCreate.withRootDiskDefault (withImages [ { image | minDiskGB = Just 30 } ])
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 30))
+        , test "the custom disk size the form picks stays out of the URL" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> Page.ServerCreate.formFields
+                    |> Dict.get "volume"
+                    |> Expect.equal Nothing
+        , test "a disk size from the page URL is kept" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.applyFormFields Nothing (Dict.fromList [ ( "volume", "30" ) ])
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> .volSizeTextInput
+                    |> Expect.equal (Just (ValidNumericTextInput 30))
+        , describe "a root disk choice the user makes survives a link, where the form chose a custom size"
+            (let
+                chosenThroughLink volSizeTextInput =
+                    let
+                        chosen =
+                            formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                                |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                                |> Page.ServerCreate.withRootDiskChoice volSizeTextInput
+                    in
+                    formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                        |> Page.ServerCreate.applyFormFields Nothing (Page.ServerCreate.formFields chosen)
+                        |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                        |> (\opened -> ( Page.ServerCreate.formFields chosen |> Dict.get "volume", opened.volSizeTextInput ))
+             in
+             [ test "the image default, written as none" <|
+                \() ->
+                    chosenThroughLink Nothing
+                        |> Expect.equal ( Just "none", Nothing )
+             , test "a custom size equal to the one the form chose" <|
+                \() ->
+                    chosenThroughLink (Just (ValidNumericTextInput 10))
+                        |> Expect.equal ( Just "10", Just (ValidNumericTextInput 10) )
+             ]
+            )
+        , test "a link's size equal to the one the form would choose stays in the page URL" <|
+            \() ->
+                formWithFlavor (WithSelectedFlavor zeroDiskFlavor)
+                    |> Page.ServerCreate.applyFormFields Nothing (Dict.fromList [ ( "volume", "10" ) ])
+                    |> Page.ServerCreate.withRootDiskDefault (project (Just 100))
+                    |> Page.ServerCreate.formFields
+                    |> Dict.get "volume"
+                    |> Expect.equal (Just "10")
+        ]
+
+
+network : OSTypes.NetworkUuid -> Bool -> OSTypes.Network
+network uuid isExternal =
+    { uuid = uuid
+    , name = uuid
+    , adminStateUp = True
+    , status = "ACTIVE"
+    , isExternal = isExternal
+    , isShared = True
+    }
+
+
+externalNetworkSuite : Test
+externalNetworkSuite =
+    let
+        projectWithNetworks =
+            let
+                project_ =
+                    project Nothing
+            in
+            { project_ | networks = haveData [ network "net-external" True, network "net-internal" False ] }
+    in
+    describe "Creating on an external network"
+        [ test "asks for no floating IP when the form holds Automatic" <|
+            \() ->
+                Page.ServerCreate.floatingIpOptionForNetwork projectWithNetworks "net-external" Automatic
+                    |> Expect.equal DoNotUseFloatingIp
+        , test "asks for no floating IP when the form asks for one" <|
+            \() ->
+                Page.ServerCreate.floatingIpOptionForNetwork projectWithNetworks "net-external" (UseFloatingIp CreateNewFloatingIp Unknown)
+                    |> Expect.equal DoNotUseFloatingIp
+        , test "keeps the form's floating IP option on a network that isn't external" <|
+            \() ->
+                Page.ServerCreate.floatingIpOptionForNetwork projectWithNetworks "net-internal" (UseFloatingIp CreateNewFloatingIp Unknown)
+                    |> Expect.equal (UseFloatingIp CreateNewFloatingIp Unknown)
+        , test "the notice says the address comes from the external network, and may not be public" <|
+            \() ->
+                Page.ServerCreate.externalNetworkNoticeText Types.Defaults.localization (network "net-external" True)
+                    |> Expect.equal "Instances on net-external get their IP address straight from this external network, so a floating IP address doesn't apply. If that address is public, they can be reached from the internet."
+        , describe "Create waits for the project's networks before using a network a link chose"
+            [ test "while they load" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setLoading RDPP.empty) (Just "net-external")
+                        |> Expect.equal True
+            , test "before they are asked for" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks RDPP.empty (Just "net-external")
+                        |> Expect.equal True
+            , test "while a refresh is under way and the networks loaded earlier lack the link's network" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setLoading projectWithNetworks.networks) (Just "net-new")
+                        |> Expect.equal True
+            , test "but not while a refresh is under way and the networks loaded earlier have it" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setLoading projectWithNetworks.networks) (Just "net-external")
+                        |> Expect.equal False
+            , test "but not once they load" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks projectWithNetworks.networks (Just "net-external")
+                        |> Expect.equal False
+            , test "nor after they fail to load" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setNotLoading (Just ( "error", Time.millisToPosix 0 )) RDPP.empty) (Just "net-external")
+                        |> Expect.equal False
+            , test "nor while the form holds no network" <|
+                \() ->
+                    Page.ServerCreate.awaitingNetworks (RDPP.setLoading RDPP.empty) Nothing
+                        |> Expect.equal False
+            ]
         ]
