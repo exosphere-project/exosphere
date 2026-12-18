@@ -41,7 +41,7 @@
     "elm-format": "^0.8.6",
     "elm-git-install": "^0.1.4",
     "elm-json": "^0.2.13",
-    "elm-review": "^2.10.2",
+    "elm-review": "~2.11.2",
     "elm-sideload": "^1.0.0",
     "elm-test-rs": "^3.0.1-0",
     "elm-watch": "^2.0.0-beta.7",
