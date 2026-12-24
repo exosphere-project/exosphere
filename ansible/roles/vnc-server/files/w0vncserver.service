@@ -23,7 +23,9 @@ Type=simple
 PIDFile=%h/.vnc/%H%i.pid
 
 ExecStartPre=/bin/sh -c 'ip address show dev docker0 | grep -q 172.17.0.1'
-ExecStart=/usr/bin/w0vncserver -rfbauth %h/.vnc/passwd -rfbport 5901 -QueryConnect=0 -RememberDisplayChoice=always
+# Allow only TLSVnc, which encrypts the session & asks for the VNC password.
+# By default w0vncserver also accepts VncAuth, which leaves the screen & keystrokes unencrypted.
+ExecStart=/usr/bin/w0vncserver -rfbauth %h/.vnc/passwd -rfbport 5901 -SecurityTypes TLSVnc -QueryConnect=0 -RememberDisplayChoice=always
 
 Restart=always
 RestartSec=10
