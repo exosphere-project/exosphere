@@ -14,15 +14,22 @@
   delay: 10
   retries: 60
 
+# Only root can write to /root. In /tmp, another user could create this file first
+# & change it between the checksum check & the installation.
 - name: Upstream TigerVNC package downloaded
   ansible.builtin.get_url:
     url: "{{ vncserver_package_url }}"
-    dest: "/tmp/{{ vncserver_package }}"
+    dest: "/root/{{ vncserver_package }}"
+    checksum: "{{ vncserver_package_checksum }}"
     mode: "0644"
+  register: "vncserver_package_download"
+  until: "vncserver_package_download is success"
+  delay: 10
+  retries: 5
 
 - name: VNC server package installed
   ansible.builtin.package:
-    deb: "/tmp/{{ vncserver_package }}"
+    deb: "/root/{{ vncserver_package }}"
     state: present
   # This stuff waits for APT/dpkg lock if unattended upgrades are running
   register: "apt_status"
