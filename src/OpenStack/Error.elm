@@ -1,4 +1,4 @@
-module OpenStack.Error exposing (ErrorDomain(..), fieldForErrorDomain, isExternalGatewayForFloatingIpNotFound, isQuotaError, synchronousErrorJsonDecoder)
+module OpenStack.Error exposing (ErrorDomain(..), fieldForErrorDomain, isExternalGatewayForFloatingIpNotFound, isNeutronOverQuotaError, isQuotaError, synchronousErrorJsonDecoder)
 
 import Dict
 import Http
@@ -39,6 +39,14 @@ synchronousErrorJsonDecoder =
                     Nothing ->
                         Decode.fail "Could not find an error message and code in JSON response"
             )
+
+
+{-| Whether a Neutron error response is of type `OverQuota`, e.g. `{"NeutronError": {"type": "OverQuota", ...}}`.
+-}
+isNeutronOverQuotaError : String -> Bool
+isNeutronOverQuotaError responseBody =
+    Decode.decodeString (Decode.at [ fieldForErrorDomain NeutronError, "type" ] Decode.string) responseBody
+        == Ok "OverQuota"
 
 
 {-| Whether an OpenStack API error response is about a quota, e.g. Nova's "Quota exceeded for cores", one of

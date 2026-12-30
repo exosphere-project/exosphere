@@ -2,7 +2,7 @@ module Tests.Helpers.Connectivity exposing (connectivitySuite)
 
 import Expect
 import Helpers.Connectivity exposing (ConnectionEtherType(..), ConnectionPorts(..), ConnectionRemote(..), isConnectionPermitted)
-import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, buildRuleSsh, securityGroupRuleTemplateToRule)
+import OpenStack.SecurityGroupRule exposing (SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype(..), SecurityGroupRuleProtocol(..), buildRuleAllowAllOutgoingIPv4, buildRuleSsh, securityGroupRuleTemplateToRule, stringToSecurityGroupRuleProtocol)
 import Test exposing (Test, describe, test)
 
 
@@ -49,6 +49,26 @@ connectivitySuite =
                   , connection = { prototype | direction = Ingress, ports = PortRange 22 22 }
                   , rules = [ buildRuleSsh |> securityGroupRuleTemplateToRule ]
                   , expected = True
+                  }
+                , { description = "Incoming SSH connections are permitted by a rule for protocol number 6"
+                  , connection = { prototype | direction = Ingress, ports = PortRange 22 22 }
+                  , rules =
+                        let
+                            rule =
+                                buildRuleSsh |> securityGroupRuleTemplateToRule
+                        in
+                        [ { rule | protocol = Just (stringToSecurityGroupRuleProtocol "6") } ]
+                  , expected = True
+                  }
+                , { description = "Incoming SSH connections are not permitted by a rule for protocol number 17"
+                  , connection = { prototype | direction = Ingress, ports = PortRange 22 22 }
+                  , rules =
+                        let
+                            rule =
+                                buildRuleSsh |> securityGroupRuleTemplateToRule
+                        in
+                        [ { rule | protocol = Just (stringToSecurityGroupRuleProtocol "17") } ]
+                  , expected = False
                   }
                 , { description = "Incoming HTTP connections are not permitted"
                   , connection = { prototype | direction = Ingress, ports = PortRange 80 80 }

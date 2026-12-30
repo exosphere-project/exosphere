@@ -351,32 +351,21 @@ requestCreateServer context project createServerRequest =
                         Just keypairName ->
                             [ ( "key_name", Encode.string keypairName ) ]
 
-                defaultSecurityGroup =
-                    GetterSetters.projectDefaultSecurityGroup context project
-
-                defaultSecurityGroupName =
-                    defaultSecurityGroup.name
-
-                securityGroupName =
-                    case createServerRequest.securityGroupUuid of
+                maybeSecurityGroupJson =
+                    case GetterSetters.newServerSecurityGroupName context project createServerRequest.securityGroupUuid of
                         Nothing ->
-                            defaultSecurityGroupName
+                            -- Nova applies the project's own `default` group
+                            []
 
-                        Just uuid ->
-                            case GetterSetters.securityGroupLookup project uuid of
-                                Nothing ->
-                                    defaultSecurityGroupName
-
-                                Just sg ->
-                                    sg.name
+                        Just securityGroupName ->
+                            [ ( "security_groups", Encode.array Encode.object (Array.fromList [ [ ( "name", Encode.string securityGroupName ) ] ]) ) ]
             in
             List.append
-                maybeKeypairJson
+                (maybeKeypairJson ++ maybeSecurityGroupJson)
                 [ ( "name", Encode.string instanceName )
                 , ( "flavorRef", Encode.string innerCreateServerRequest.flavorId )
                 , ( "networks", Encode.list Encode.object [ [ ( "uuid", Encode.string innerCreateServerRequest.networkUuid ) ] ] )
                 , ( "user_data", Encode.string (Base64.encode createServerRequest.userData) )
-                , ( "security_groups", Encode.array Encode.object (Array.fromList [ [ ( "name", Encode.string securityGroupName ) ] ]) )
                 , ( "metadata", Encode.object createServerRequest.metadata )
                 ]
 

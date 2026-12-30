@@ -1,4 +1,4 @@
-module Page.SecurityGroupForm exposing (Model, Msg(..), init, initWithSecurityGroup, securityGroupTemplateFromForm, securityGroupUpdateFromForm, update, view)
+module Page.SecurityGroupForm exposing (Model, Msg(..), init, initWithSecurityGroup, securityGroupTemplateFromForm, securityGroupUpdateFromForm, update, view, withCreatedSecurityGroup)
 
 import Element exposing (paddingEach)
 import Element.Border as Border
@@ -114,6 +114,34 @@ securityGroupTemplateFromForm model =
     , description = removeEmptiness model.description
     , regionId = Nothing
     , rules = List.map OpenStack.SecurityGroupRule.securityGroupRuleToTemplate model.rules
+    }
+
+
+{-| Switch the form from creating a security group to editing the one just created.
+-}
+withCreatedSecurityGroup : SecurityGroup -> Model -> Model
+withCreatedSecurityGroup securityGroup model =
+    let
+        -- Creating the group kept the cloud's description where the form had none, so show that one.
+        -- Otherwise the next update would replace the cloud's rule just to clear its description.
+        withCloudDescription =
+            OpenStack.SecurityGroupRule.fillBlankDescription securityGroup.rules
+    in
+    { model
+      -- Update the form to use the newly available security group uuid.
+        | uuid = Just securityGroup.uuid
+        , name = securityGroup.name
+        , description = securityGroup.description
+        , rules =
+            -- Retain the form state rules since those changes are probably still pending.
+            -- (We expect that because new security groups are created with default rules.)
+            List.map withCloudDescription model.rules
+        , securityGroupRuleForm =
+            -- A rule editor that is still open writes its whole rule back into the form.
+            model.securityGroupRuleForm
+                |> Maybe.map (\ruleForm -> { ruleForm | rule = withCloudDescription ruleForm.rule })
+        , creationInProgress = False
+        , creationError = Nothing
     }
 
 
@@ -237,20 +265,7 @@ update msg { viewContext } project model =
             if model.name == template.name then
                 case result of
                     Ok securityGroup ->
-                        let
-                            newModel =
-                                { model
-                                  -- Update the form to use the newly available security group uuid.
-                                  -- Retain the form state rules since those changes are probably still pending.
-                                  -- (We expect that because new security groups are created with default rules.)
-                                    | uuid = Just securityGroup.uuid
-                                    , name = securityGroup.name
-                                    , description = securityGroup.description
-                                    , creationInProgress = False
-                                    , creationError = Nothing
-                                }
-                        in
-                        ( newModel
+                        ( withCreatedSecurityGroup securityGroup model
                         , Cmd.none
                         , SharedMsg.NoOp
                         )
@@ -538,6 +553,11 @@ view context project currentTime model maybeServerUuid =
             )
                 |> Maybe.withDefault SecurityGroupActions.initSecurityGroupAction
 
+        updates =
+            action.pendingSecurityGroupChanges.updates
+                + action.pendingRuleChanges.creations
+                + action.pendingRuleChanges.deletions
+
         isUpToDate =
             model.submitted
                 && not model.creationInProgress
@@ -673,8 +693,11 @@ view context project currentTime model maybeServerUuid =
 
                             isFormValid =
                                 isRuleSetValid && isNameValid && not isNameConflicted
+
+                            saving =
+                                model.creationInProgress || action.pendingCreation || updates > 0
                         in
-                        if isFormValid then
+                        if isFormValid && not saving then
                             case model.uuid of
                                 Just securityGroupUuid ->
                                     Just (GotRequestUpdateSecurityGroup securityGroupUuid)
@@ -700,13 +723,7 @@ view context project currentTime model maybeServerUuid =
 
           else
             Element.none
-        , let
-            updates =
-                action.pendingSecurityGroupChanges.updates
-                    + action.pendingRuleChanges.creations
-                    + action.pendingRuleChanges.deletions
-          in
-          if updates > 0 then
+        , if updates > 0 then
             Element.row [ Element.spacing spacer.px16, Element.centerX ]
                 [ Spinner.medium context.palette
                 , Element.text <|

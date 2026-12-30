@@ -26,7 +26,6 @@ import Maybe
 import OpenStack.DnsRecordSet
 import OpenStack.Error
 import OpenStack.ObjectStorage
-import OpenStack.SecurityGroupRule as SecurityGroupRule
 import OpenStack.ServerActions as ServerActions exposing (ServerAction(..))
 import OpenStack.ServerPassword as OSServerPassword
 import OpenStack.ServerTags as OSServerTags
@@ -2807,12 +2806,15 @@ processProjectSpecificMsg outerModel project msg =
                 Ok groups ->
                     let
                         newProject =
-                            { project
-                                | securityGroups =
-                                    RDPP.RemoteDataPlusPlus
-                                        (RDPP.DoHave groups sharedModel.clientCurrentTime)
-                                        (RDPP.NotLoading Nothing)
-                            }
+                            GetterSetters.projectUpdateSecurityGroupCreationOverQuota
+                                { project
+                                    | securityGroups =
+                                        RDPP.RemoteDataPlusPlus
+                                            (RDPP.DoHave groups sharedModel.clientCurrentTime)
+                                            (RDPP.NotLoading Nothing)
+                                }
+                                (GetterSetters.projectDefaultSecurityGroup sharedModel.viewContext project).name
+                                groups
 
                         -- Are there updates to the default security group?
                         ( newerProject, prospectiveCmds ) =
@@ -2873,14 +2875,14 @@ processProjectSpecificMsg outerModel project msg =
                 |> mapToOuterMsg
                 |> mapToOuterModel outerModel
 
-        ReceiveCreateSecurityGroup errorContext template result ->
+        ReceiveCreateSecurityGroup errorContext source template result ->
             let
                 newProject =
                     -- Before creation we only had a security group name. Now we can swap it out for the uuid.
                     GetterSetters.projectDeleteSecurityGroupActions project (SecurityGroupActions.NewGroup template.name)
 
                 isDefaultSecurityGroup =
-                    GetterSetters.isDefaultSecurityGroup sharedModel.viewContext project template
+                    source == SecurityGroupActions.AutomaticDefaultGroup
 
                 releaseWebLockCmd =
                     -- Were we creating the default security group?
@@ -2894,23 +2896,6 @@ processProjectSpecificMsg outerModel project msg =
             case result of
                 Ok group ->
                     let
-                        existingRules =
-                            group.rules
-
-                        intendedRules =
-                            template.rules |> List.map SecurityGroupRule.securityGroupRuleTemplateToRule
-
-                        { missing, extra } =
-                            SecurityGroupRule.compareSecurityGroupRuleLists existingRules intendedRules
-
-                        releaseWebLockOrWaitCmd =
-                            if isDefaultSecurityGroup && List.isEmpty missing && List.isEmpty extra then
-                                releaseWebLockCmd
-
-                            else
-                                -- We still have rules to create or delete. Hold the lock until those are done.
-                                Cmd.none
-
                         tagCreatorCmd =
                             Rest.Neutron.requestUpdateSecurityGroupTags project group.uuid (OSTypes.AddSecurityGroupTags [ OSTypes.securityGroupExoTags.creatorUsernamePrefix ++ project.auth.user.name ])
 
@@ -2920,28 +2905,23 @@ processProjectSpecificMsg outerModel project msg =
                             GetterSetters.getSecurityGroupActions project (SecurityGroupActions.NewGroup template.name)
                                 |> Maybe.andThen .pendingServerLinkage
 
-                        newerProject =
-                            -- Substitute in a new `securityGroupAction` with the uuid.
-                            GetterSetters.projectUpsertSecurityGroupActions newProject
-                                (SecurityGroupActions.ExtantGroup group.uuid)
-                                (\actions ->
-                                    { actions
-                                        | pendingRuleChanges = { creations = List.length missing, deletions = List.length extra, errors = [] }
-                                        , pendingServerLinkage =
-                                            pendingServerLinkage
-                                    }
-                                )
+                        groupProject =
+                            GetterSetters.projectUpdateSecurityGroup newProject group
 
-                        ( newSharedModel, newCmd ) =
-                            Rest.Neutron.receiveCreateSecurityGroupAndRequestCreateRules
-                                sharedModel
-                                newerProject
-                                template
-                                group
+                        ( rulesProject, ruleCmds ) =
+                            Rest.Neutron.requestCreatedSecurityGroupRules source groupProject group template.rules
+
+                        newerProject =
+                            GetterSetters.projectUpdateSecurityGroupActionsIfExists rulesProject
+                                (SecurityGroupActions.ExtantGroup group.uuid)
+                                (\actions -> { actions | pendingServerLinkage = pendingServerLinkage })
+
+                        newSharedModel =
+                            GetterSetters.modelUpdateProject sharedModel newerProject
 
                         newerCmd =
                             Cmd.batch
-                                [ newCmd
+                                [ Cmd.batch ruleCmds
                                 , pendingServerLinkage
                                     |> Maybe.map
                                         (\serverUuid ->
@@ -2952,7 +2932,11 @@ processProjectSpecificMsg outerModel project msg =
                                                     }
                                         )
                                     |> Maybe.withDefault Cmd.none
-                                , releaseWebLockOrWaitCmd
+                                , if List.isEmpty ruleCmds then
+                                    releaseWebLockCmd
+
+                                  else
+                                    Cmd.none
                                 , tagCreatorCmd
                                 ]
                     in
@@ -2964,11 +2948,39 @@ processProjectSpecificMsg outerModel project msg =
 
                 Err httpError ->
                     let
+                        newerProject =
+                            if isDefaultSecurityGroup then
+                                -- Remember a full quota, so that new servers can use the project's own `default` group instead.
+                                GetterSetters.projectSetSecurityGroupCreationError project template.name httpError
+
+                            else
+                                newProject
+
                         newModel =
-                            GetterSetters.modelUpdateProject sharedModel newProject
+                            GetterSetters.modelUpdateProject sharedModel newerProject
+
+                        newErrorContext =
+                            if isDefaultSecurityGroup && OpenStack.Error.isNeutronOverQuotaError httpError.body then
+                                -- Creation is retried on every poll, so log a full quota rather than toasting it each time.
+                                { errorContext | level = ErrorDebug }
+
+                            else
+                                errorContext
+
+                        isUnconfirmedOverQuota =
+                            Maybe.map .creationOverQuota (GetterSetters.getSecurityGroupActions newerProject (SecurityGroupActions.NewGroup template.name))
+                                == Just SecurityGroupActions.OverQuotaUnconfirmed
 
                         ( newSharedModel, errorCmd ) =
-                            processProjectSynchronousApiError newModel errorContext httpError
+                            processProjectSynchronousApiError newModel newErrorContext httpError
+                                |> (if isUnconfirmedOverQuota then
+                                        -- Another client may have just created the group with the last of the quota, so list the groups again to tell.
+                                        -- Not after a retry's refusal, since that listing would retry the creation once more, and so on.
+                                        Helpers.pipelineCmd (ApiModelHelpers.requestSecurityGroups (GetterSetters.projectIdentifier project))
+
+                                    else
+                                        identity
+                                   )
                     in
                     ( newSharedModel, Cmd.batch [ errorCmd, releaseWebLockCmd ] )
                         |> mapToOuterMsg
@@ -3065,7 +3077,7 @@ processProjectSpecificMsg outerModel project msg =
                         |> mapToOuterMsg
                         |> mapToOuterModel outerModel
 
-        ReceiveDeleteSecurityGroupRule errorContext ( securityGroupUuid, ruleUuid ) result ->
+        ReceiveDeleteSecurityGroupRule errorContext ( securityGroupUuid, ruleUuid ) replacement result ->
             let
                 pendingRulesChanges =
                     GetterSetters.getSecurityGroupActions project (SecurityGroupActions.ExtantGroup securityGroupUuid)
@@ -3075,6 +3087,14 @@ processProjectSpecificMsg outerModel project msg =
                 newPendingRulesChanges =
                     { pendingRulesChanges
                         | deletions = pendingRulesChanges.deletions - 1
+                        , creations =
+                            case ( result, replacement ) of
+                                ( Err _, Just _ ) ->
+                                    -- A failed delete cancels its queued replacement.
+                                    pendingRulesChanges.creations - 1
+
+                                _ ->
+                                    pendingRulesChanges.creations
                     }
 
                 maybeSecurityGroup =
@@ -3113,7 +3133,19 @@ processProjectSpecificMsg outerModel project msg =
                         newModel =
                             GetterSetters.modelUpdateProject sharedModel newerProject
                     in
-                    ( newModel, releaseWebLockCmd )
+                    ( newModel
+                    , Cmd.batch
+                        [ releaseWebLockCmd
+                        , replacement
+                            |> Maybe.map
+                                (Rest.Neutron.requestCreateSecurityGroupRule newerProject
+                                    { uuid = securityGroupUuid
+                                    , name = maybeSecurityGroup |> Maybe.map .name |> Maybe.withDefault securityGroupUuid
+                                    }
+                                )
+                            |> Maybe.withDefault Cmd.none
+                        ]
+                    )
                         |> mapToOuterMsg
                         |> mapToOuterModel outerModel
 
@@ -3248,7 +3280,7 @@ processProjectSpecificMsg outerModel project msg =
         RequestUpdateSecurityGroup existingSecurityGroup securityGroupUpdate ->
             let
                 ( newProject, updateRuleCmds ) =
-                    Rest.Neutron.requestUpdateSecurityGroupRules project existingSecurityGroup securityGroupUpdate.rules
+                    Rest.Neutron.requestUpdateSecurityGroupRulesAndDescriptions project existingSecurityGroup securityGroupUpdate.rules
 
                 ( newerProject, updateSecurityGroupCmd ) =
                     Rest.Neutron.requestUpdateSecurityGroup newProject existingSecurityGroup.uuid securityGroupUpdate
@@ -4734,8 +4766,16 @@ processProjectSpecificMsg outerModel project msg =
 
                         newModel =
                             GetterSetters.modelUpdateProject sharedModel newProject
+
+                        newErrorContext =
+                            -- Some clouds' policy forbids reading placement usages. The data is optional and polled, so a 403 is logged rather than shown.
+                            if httpError.error == Http.BadStatus 403 then
+                                { errorContext | level = ErrorDebug }
+
+                            else
+                                errorContext
                     in
-                    processProjectSynchronousApiError newModel errorContext httpError
+                    processProjectSynchronousApiError newModel newErrorContext httpError
                         |> mapToOuterMsg
                         |> mapToOuterModel outerModel
 

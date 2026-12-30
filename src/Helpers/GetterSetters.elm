@@ -41,6 +41,7 @@ module Helpers.GetterSetters exposing
     , loginAlreadyImported
     , modelUpdateProject
     , modelUpdateUnscopedProvider
+    , newServerSecurityGroupName
     , objectStorageListingKey
     , projectAddSecurityGroupRule
     , projectClearFinishedUploads
@@ -71,6 +72,7 @@ module Helpers.GetterSetters exposing
     , projectSetObjectStorageListing
     , projectSetObjectStorageListingLoading
     , projectSetPortsLoading
+    , projectSetSecurityGroupCreationError
     , projectSetSecurityGroupsLoading
     , projectSetServerEventsLoading
     , projectSetServerLoading
@@ -87,6 +89,7 @@ module Helpers.GetterSetters exposing
     , projectUpdateKeypair
     , projectUpdateSecurityGroup
     , projectUpdateSecurityGroupActionsIfExists
+    , projectUpdateSecurityGroupCreationOverQuota
     , projectUpdateServer
     , projectUpdateServerExoActions
     , projectUpsertSecurityGroupActions
@@ -95,6 +98,7 @@ module Helpers.GetterSetters exposing
     , projectUpsertServerVolumeAttachments
     , proxyDestinationIp
     , sanitizeMountpoint
+    , securityGroupCreationOverQuota
     , securityGroupLookup
     , securityGroupsFromServerSecurityGroups
     , serverAttachmentsForVolume
@@ -131,6 +135,7 @@ import Helpers.String exposing (toTitleCase)
 import Helpers.Url as UrlHelpers
 import List.Extra
 import OpenStack.DnsRecordSet
+import OpenStack.Error
 import OpenStack.ObjectStorage as ObjectStorage
 import OpenStack.SecurityGroupRule as SecurityGroupRule
 import OpenStack.Types as OSTypes
@@ -225,6 +230,45 @@ isDefaultSecurityGroup context project sg =
             projectDefaultSecurityGroup context project
     in
     sg.name == defaultSecurityGroup.name
+
+
+{-| Whether Neutron refused to create the named security group because the project's security group quota is full, and a listing of groups received since the refusal doesn't have it.
+
+This stays True while a retry is pending and when a retry is refused for quota again, and becomes False when a retry succeeds or fails otherwise, or a listing has the group.
+
+-}
+securityGroupCreationOverQuota : Project -> String -> Bool
+securityGroupCreationOverQuota project name =
+    case ( RDPP.toMaybe project.securityGroups, getSecurityGroupActions project (SecurityGroupActions.NewGroup name) ) of
+        ( Just groups, Just action ) ->
+            (action.creationOverQuota == SecurityGroupActions.OverQuotaConfirmed)
+                && not (List.any (\sg -> sg.name == name) groups)
+
+        _ ->
+            False
+
+
+{-| The name of the security group to create a new server with, given the group the user picked, if any.
+
+`Nothing` when Neutron refused to create Exosphere's default security group because the project's security group quota is full. The request then names no group, and Nova applies the project's own `default` group.
+
+-}
+newServerSecurityGroupName : Context -> Project -> Maybe OSTypes.SecurityGroupUuid -> Maybe String
+newServerSecurityGroupName context project maybeSecurityGroupUuid =
+    case Maybe.andThen (securityGroupLookup project) maybeSecurityGroupUuid of
+        Just securityGroup ->
+            Just securityGroup.name
+
+        Nothing ->
+            let
+                defaultSecurityGroupName =
+                    (projectDefaultSecurityGroup context project).name
+            in
+            if securityGroupCreationOverQuota project defaultSecurityGroupName then
+                Nothing
+
+            else
+                Just defaultSecurityGroupName
 
 
 securityGroupsFromServerSecurityGroups : Project -> List OSTypes.ServerSecurityGroup -> List OSTypes.SecurityGroup
@@ -1605,6 +1649,58 @@ projectDeleteSecurityGroupActions project securityGroupUuid =
                 (SecurityGroupActions.toComparableSecurityGroupActionId securityGroupUuid)
                 project.securityGroupActions
     }
+
+
+{-| Stop tracking the creation of the named security group after Neutron answered with an error.
+
+A refusal because the project's security group quota is full is remembered. It counts once a later listing of groups confirms the group is missing, since another client may have just created it with the last of the quota. A refusal of a retry after that keeps it confirmed. After any other error, such as a timeout, the group may exist after all, and the next listing of groups tells.
+
+-}
+projectSetSecurityGroupCreationError : Project -> String -> HttpErrorWithBody -> Project
+projectSetSecurityGroupCreationError project name httpError =
+    let
+        actionId =
+            SecurityGroupActions.NewGroup name
+
+        withoutAction =
+            projectDeleteSecurityGroupActions project actionId
+    in
+    if OpenStack.Error.isNeutronOverQuotaError httpError.body then
+        let
+            creationOverQuota =
+                if Maybe.map .creationOverQuota (getSecurityGroupActions project actionId) == Just SecurityGroupActions.OverQuotaConfirmed then
+                    SecurityGroupActions.OverQuotaConfirmed
+
+                else
+                    SecurityGroupActions.OverQuotaUnconfirmed
+        in
+        projectUpsertSecurityGroupActions withoutAction
+            actionId
+            (\actions -> { actions | creationOverQuota = creationOverQuota })
+
+    else
+        withoutAction
+
+
+{-| Confirm or clear a quota refusal of the named security group with a new listing of the project's groups.
+-}
+projectUpdateSecurityGroupCreationOverQuota : Project -> String -> List OSTypes.SecurityGroup -> Project
+projectUpdateSecurityGroupCreationOverQuota project name groups =
+    projectUpdateSecurityGroupActionsIfExists project
+        (SecurityGroupActions.NewGroup name)
+        (\actions ->
+            { actions
+                | creationOverQuota =
+                    if List.any (\sg -> sg.name == name) groups then
+                        SecurityGroupActions.NotOverQuota
+
+                    else if actions.creationOverQuota == SecurityGroupActions.OverQuotaUnconfirmed then
+                        SecurityGroupActions.OverQuotaConfirmed
+
+                    else
+                        actions.creationOverQuota
+            }
+        )
 
 
 projectUpsertSecurityGroupActions : Project -> SecurityGroupActions.SecurityGroupActionId -> (SecurityGroupAction -> SecurityGroupAction) -> Project

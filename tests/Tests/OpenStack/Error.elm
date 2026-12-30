@@ -1,4 +1,4 @@
-module Tests.OpenStack.Error exposing (decodeSynchronousOpenStackAPIErrorSuite, isExternalGatewayForFloatingIpNotFoundSuite, isQuotaErrorSuite)
+module Tests.OpenStack.Error exposing (decodeSynchronousOpenStackAPIErrorSuite, isExternalGatewayForFloatingIpNotFoundSuite, isNeutronOverQuotaErrorSuite, isQuotaErrorSuite)
 
 import Expect
 import Http
@@ -45,6 +45,31 @@ decodeSynchronousOpenStackAPIErrorSuite =
                                         }
                                       }"""
                     )
+        ]
+
+
+isNeutronOverQuotaErrorSuite : Test
+isNeutronOverQuotaErrorSuite =
+    describe "Tell Neutron OverQuota errors from other errors"
+        [ test "Neutron OverQuota" <|
+            \_ ->
+                OSError.isNeutronOverQuotaError
+                    """{"NeutronError": {"type": "OverQuota", "message": "Quota exceeded for resources: ['security_group'].", "detail": ""}}"""
+                    |> Expect.equal True
+        , test "another Neutron error" <|
+            \_ ->
+                OSError.isNeutronOverQuotaError
+                    """{"NeutronError": {"type": "SecurityGroupProtocolRequiredWithPorts", "message": "Must also specify protocol if port range is given.", "detail": ""}}"""
+                    |> Expect.equal False
+        , test "a Nova quota error" <|
+            \_ ->
+                OSError.isNeutronOverQuotaError
+                    """{"forbidden": {"code": 403, "message": "Quota exceeded for cores: Requested 4, but already used 8 of 10 cores"}}"""
+                    |> Expect.equal False
+        , test "a body that is not JSON" <|
+            \_ ->
+                OSError.isNeutronOverQuotaError "502 Bad Gateway"
+                    |> Expect.equal False
         ]
 
 

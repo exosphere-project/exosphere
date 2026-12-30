@@ -3,15 +3,15 @@ module Rest.Neutron exposing
     , ensureDefaultSecurityGroup
     , neutronErrorDecoder
     , receiveCreateFloatingIp
-    , receiveCreateSecurityGroupAndRequestCreateRules
     , receiveDeleteFloatingIp
     , receiveFloatingIps
     , receiveNetworks
-    , reconcileSecurityGroupRules
     , requestAssignFloatingIp
     , requestAutoAllocatedNetwork
     , requestCreateFloatingIp
     , requestCreateSecurityGroup
+    , requestCreateSecurityGroupRule
+    , requestCreatedSecurityGroupRules
     , requestDeleteFloatingIp
     , requestDeleteSecurityGroup
     , requestFloatingIps
@@ -21,6 +21,7 @@ module Rest.Neutron exposing
     , requestUnassignFloatingIp
     , requestUpdateSecurityGroup
     , requestUpdateSecurityGroupRules
+    , requestUpdateSecurityGroupRulesAndDescriptions
     , requestUpdateSecurityGroupTags
     , securityGroupsDecoder
     )
@@ -395,7 +396,7 @@ requestCreateDefaultSecurityGroup project securityGroup =
         resultToMsg result =
             ProjectMsg
                 (GetterSetters.projectIdentifier project)
-                (ReceiveCreateSecurityGroup errorContext securityGroup result)
+                (ReceiveCreateSecurityGroup errorContext SecurityGroupActions.AutomaticDefaultGroup securityGroup result)
     in
     createSecurityGroupRequestBuilder project securityGroup resultToMsg
 
@@ -412,7 +413,7 @@ requestCreateSecurityGroup project securityGroup =
         resultToMsg result =
             ProjectMsg
                 (GetterSetters.projectIdentifier project)
-                (ReceiveCreateSecurityGroup errorContext securityGroup result)
+                (ReceiveCreateSecurityGroup errorContext SecurityGroupActions.UserCreatedGroup securityGroup result)
     in
     createSecurityGroupRequestBuilder project securityGroup resultToMsg
 
@@ -545,38 +546,38 @@ requestUpdateSecurityGroupTags project securityGroupUuid tagUpdate =
 requestCreateSecurityGroupTags : Project -> OSTypes.SecurityGroupUuid -> List SecurityGroupTag -> Cmd SharedMsg
 requestCreateSecurityGroupTags project securityGroupUuid tags =
     let
-        requestBody =
-            Encode.object
-                [ ( "tags", Encode.list Encode.string tags )
-                ]
-
         errorContext =
             ErrorContext
                 ("create tags for security group uuid " ++ securityGroupUuid ++ " in project " ++ project.auth.project.name)
                 ErrorCrit
                 Nothing
 
-        resultToMsg =
+        resultToMsg tag =
             resultToProjectMsgErrorBody
                 (GetterSetters.projectIdentifier project)
                 errorContext
-                (\t ->
+                (\_ ->
                     ProjectMsg
                         (GetterSetters.projectIdentifier project)
-                        (ReceiveUpdateSecurityGroupTags ( securityGroupUuid, OSTypes.AddSecurityGroupTags t ))
+                        (ReceiveUpdateSecurityGroupTags ( securityGroupUuid, OSTypes.AddSecurityGroupTags [ tag ] ))
+                )
+
+        requestCreateTag tag =
+            -- One `PUT .../tags/{tag}` per tag: adding a list with `POST .../tags` needs Neutron's `tag-creation` extension, which older Neutron such as 2023.1 lacks and answers with 404 "not supported".
+            openstackCredentialedRequest
+                (GetterSetters.projectIdentifier project)
+                Put
+                Nothing
+                []
+                ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags", Url.percentEncode tag ], [] )
+                Http.emptyBody
+                (expectVoidWithErrorBody
+                    (resultToMsg tag)
                 )
     in
-    openstackCredentialedRequest
-        (GetterSetters.projectIdentifier project)
-        Post
-        Nothing
-        []
-        ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags" ], [] )
-        (Http.jsonBody requestBody)
-        (expectJsonWithErrorBody
-            resultToMsg
-            tagDecoder
-        )
+    tags
+        |> List.map requestCreateTag
+        |> Cmd.batch
 
 
 requestDeleteSecurityGroupTag : Project -> OSTypes.SecurityGroupUuid -> SecurityGroupTag -> Cmd SharedMsg
@@ -603,70 +604,51 @@ requestDeleteSecurityGroupTag project securityGroupUuid tag =
         Delete
         Nothing
         []
-        ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags", tag ], [] )
+        ( project.endpoints.neutron, [ "v2.0", "security-groups", securityGroupUuid, "tags", Url.percentEncode tag ], [] )
         Http.emptyBody
         (expectVoidWithErrorBody
             resultToMsg
         )
 
 
-requestCreateSecurityGroupRules : Project -> OSTypes.SecurityGroupUuid -> List SecurityGroupRule -> String -> List (Cmd SharedMsg)
-requestCreateSecurityGroupRules project securityGroupUuid rules errorMessage =
+requestCreateSecurityGroupRule : Project -> { securityGroup | uuid : OSTypes.SecurityGroupUuid, name : String } -> SecurityGroupRule -> Cmd SharedMsg
+requestCreateSecurityGroupRule project securityGroup rule =
     let
         errorContext =
-            ErrorContext
-                errorMessage
-                --"create rules for Exosphere security group"
-                ErrorCrit
-                Nothing
+            ErrorContext ("create missing rules for " ++ securityGroup.name ++ " security group") ErrorCrit Nothing
 
         resultToMsg result =
-            ProjectMsg
-                (GetterSetters.projectIdentifier project)
-                (ReceiveCreateSecurityGroupRule errorContext securityGroupUuid result)
-
-        buildRequestCmd body =
-            openstackCredentialedRequest
-                (GetterSetters.projectIdentifier project)
-                Post
-                Nothing
-                []
-                ( project.endpoints.neutron, [ "v2.0", "security-group-rules" ], [] )
-                (Http.jsonBody body)
-                (expectJsonWithErrorBody
-                    resultToMsg
-                    (Decode.at [ "security_group_rule" ] <| securityGroupRuleDecoder)
-                )
-
-        bodies =
-            rules
-                |> List.map (SecurityGroupRule.encode securityGroupUuid)
+            ProjectMsg (GetterSetters.projectIdentifier project)
+                (ReceiveCreateSecurityGroupRule errorContext securityGroup.uuid result)
     in
-    bodies |> List.map buildRequestCmd
+    openstackCredentialedRequest
+        (GetterSetters.projectIdentifier project)
+        Post
+        Nothing
+        []
+        ( project.endpoints.neutron, [ "v2.0", "security-group-rules" ], [] )
+        (Http.jsonBody (SecurityGroupRule.encode securityGroup.uuid rule))
+        (expectJsonWithErrorBody resultToMsg (Decode.field "security_group_rule" securityGroupRuleDecoder))
 
 
-requestDeleteSecurityGroupRules : Project -> OSTypes.SecurityGroupUuid -> List SecurityGroupRuleUuid -> String -> List (Cmd SharedMsg)
-requestDeleteSecurityGroupRules project securityGroupUuid ruleUuids errorMessage =
+requestDeleteSecurityGroupRule : Project -> OSTypes.SecurityGroup -> ( SecurityGroupRuleUuid, Maybe SecurityGroupRule ) -> Cmd SharedMsg
+requestDeleteSecurityGroupRule project securityGroup ( ruleUuid, replacement ) =
     let
         errorContext =
-            ErrorContext
-                errorMessage
-                ErrorWarn
-                Nothing
+            ErrorContext ("remove extra rules from " ++ securityGroup.name ++ " security group") ErrorWarn Nothing
 
-        buildRequestCmd ruleUuid =
-            openstackCredentialedRequest
-                (GetterSetters.projectIdentifier project)
-                Delete
-                Nothing
-                []
-                ( project.endpoints.neutron, [ "v2.0", "security-group-rules", ruleUuid ], [] )
-                Http.emptyBody
-                (Http.expectWhatever
-                    (\result -> ProjectMsg (GetterSetters.projectIdentifier project) <| ReceiveDeleteSecurityGroupRule errorContext ( securityGroupUuid, ruleUuid ) result)
-                )
+        resultToMsg result =
+            ProjectMsg (GetterSetters.projectIdentifier project)
+                (ReceiveDeleteSecurityGroupRule errorContext ( securityGroup.uuid, ruleUuid ) replacement result)
     in
-    ruleUuids |> List.map buildRequestCmd
+    openstackCredentialedRequest
+        (GetterSetters.projectIdentifier project)
+        Delete
+        Nothing
+        []
+        ( project.endpoints.neutron, [ "v2.0", "security-group-rules", ruleUuid ], [] )
+        Http.emptyBody
+        (Http.expectWhatever resultToMsg)
 
 
 
@@ -798,75 +780,56 @@ ensureDefaultSecurityGroup context project securityGroups =
   - Especially important for default groups since the [default OpenStack Networking security group rules](https://docs.openstack.org/api-ref/network/v2/index.html#list-security-group-default-rules)
     are added to all new security groups, and those might differ from our application default rules.
 
+An existing rule with the same impact as a template rule counts as present, whatever its description. Neutron gives every new group egress rules that match our egress rules except for the description ("Legacy default SG rule for egress traffic", or none). Neutron ignores descriptions when it checks for duplicates, so recreating those rules fails with 409 SecurityGroupRuleExists while deleting the originals succeeds, leaving the group with no egress.
+
 -}
 requestUpdateSecurityGroupRules : Project -> OSTypes.SecurityGroup -> List SecurityGroupRule.SecurityGroupRuleTemplate -> ( Project, List (Cmd SharedMsg) )
-requestUpdateSecurityGroupRules project securityGroup updatedRules =
+requestUpdateSecurityGroupRules =
+    reconcileSecurityGroupRules SecurityGroupRule.compareSecurityGroupRuleListsIgnoringDescription
+
+
+requestCreatedSecurityGroupRules : SecurityGroupActions.CreationSource -> Project -> OSTypes.SecurityGroup -> List SecurityGroupRule.SecurityGroupRuleTemplate -> ( Project, List (Cmd SharedMsg) )
+requestCreatedSecurityGroupRules source =
+    case source of
+        SecurityGroupActions.AutomaticDefaultGroup ->
+            requestUpdateSecurityGroupRules
+
+        SecurityGroupActions.UserCreatedGroup ->
+            reconcileSecurityGroupRules SecurityGroupRule.compareNewSecurityGroupRules
+
+
+requestUpdateSecurityGroupRulesAndDescriptions : Project -> OSTypes.SecurityGroup -> List SecurityGroupRule.SecurityGroupRuleTemplate -> ( Project, List (Cmd SharedMsg) )
+requestUpdateSecurityGroupRulesAndDescriptions =
+    reconcileSecurityGroupRules SecurityGroupRule.compareSecurityGroupRuleLists
+
+
+reconcileSecurityGroupRules :
+    (List SecurityGroupRule -> List SecurityGroupRule -> { extra : List SecurityGroupRule, missing : List SecurityGroupRule })
+    -> Project
+    -> OSTypes.SecurityGroup
+    -> List SecurityGroupRule.SecurityGroupRuleTemplate
+    -> ( Project, List (Cmd SharedMsg) )
+reconcileSecurityGroupRules compareRules project securityGroup templates =
     let
-        existingRules =
-            securityGroup.rules
+        differences =
+            compareRules securityGroup.rules (List.map SecurityGroupRule.securityGroupRuleTemplateToRule templates)
 
-        expectedRules =
-            updatedRules |> List.map SecurityGroupRule.securityGroupRuleTemplateToRule
-    in
-    reconcileSecurityGroupRules project securityGroup existingRules expectedRules
-
-
-{-| Compare existing & updated security group rules:
-
-  - If rules are missing, request to create them.
-  - If there are extra rules, request to delete them.
-
--}
-reconcileSecurityGroupRules : Project -> OSTypes.SecurityGroup -> List SecurityGroupRule -> List SecurityGroupRule -> ( Project, List (Cmd SharedMsg) )
-reconcileSecurityGroupRules project securityGroup existingRules updatedRules =
-    let
-        { missing, extra } =
-            SecurityGroupRule.compareSecurityGroupRuleLists existingRules updatedRules
+        changes =
+            SecurityGroupRule.sequenceRuleChanges differences
 
         newProject =
-            -- Track updating the security group rules.
             GetterSetters.projectUpsertSecurityGroupActions project
                 (SecurityGroupActions.ExtantGroup securityGroup.uuid)
                 (\actions ->
                     { actions
-                        | pendingRuleChanges = { creations = List.length missing, deletions = List.length extra, errors = [] }
+                        | pendingRuleChanges = { creations = List.length differences.missing, deletions = List.length differences.extra, errors = [] }
                     }
                 )
-
-        cmds =
-            requestCreateSecurityGroupRules
-                newProject
-                securityGroup.uuid
-                missing
-                ("create missing rules for " ++ securityGroup.name ++ " security group")
-                ++ requestDeleteSecurityGroupRules
-                    newProject
-                    securityGroup.uuid
-                    (extra |> List.map .uuid)
-                    ("remove extra rules from " ++ securityGroup.name ++ " security group")
     in
-    ( newProject, cmds )
-
-
-receiveCreateSecurityGroupAndRequestCreateRules : SharedModel -> Project -> OSTypes.SecurityGroupTemplate -> OSTypes.SecurityGroup -> ( SharedModel, Cmd SharedMsg )
-receiveCreateSecurityGroupAndRequestCreateRules model project securityGroupTemplate securityGroup =
-    let
-        newProject =
-            GetterSetters.projectUpdateSecurityGroup project securityGroup
-
-        -- All security groups are created with the project's OpenStack default security group rules.
-        -- Any overlapping rules will cause a SecurityGroupRuleExists 409 ConflictException.
-        -- So we create rules based on the difference, even for brand new groups.
-        ( newerProject, cmds ) =
-            requestUpdateSecurityGroupRules
-                newProject
-                securityGroup
-                securityGroupTemplate.rules
-
-        newModel =
-            GetterSetters.modelUpdateProject model newerProject
-    in
-    ( newModel, Cmd.batch cmds )
+    ( newProject
+    , List.map (requestCreateSecurityGroupRule newProject securityGroup) changes.create
+        ++ List.map (requestDeleteSecurityGroupRule newProject securityGroup) changes.delete
+    )
 
 
 

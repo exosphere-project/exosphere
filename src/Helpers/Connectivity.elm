@@ -1,7 +1,7 @@
 module Helpers.Connectivity exposing (ConnectionEtherType(..), ConnectionPorts(..), ConnectionRemote(..), ConnectivityRule, incomingGuacamoleRule, incomingSshRule, incomingVncRule, isConnectionPermitted, outgoingDnsTcpRule, outgoingDnsUdpRule, outgoingHttpRule, outgoingHttpsRule, securityGroupRuleTemplateToConnectivtyRule)
 
 import Helpers.String exposing (removeEmptiness)
-import OpenStack.SecurityGroupRule exposing (Remote(..), SecurityGroupRule, SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype, SecurityGroupRuleProtocol(..), SecurityGroupRuleTemplate, getRemote, portRangeSubsumedBy, protocolSubsumedBy, remoteMatch)
+import OpenStack.SecurityGroupRule exposing (Remote(..), SecurityGroupRule, SecurityGroupRuleDirection(..), SecurityGroupRuleEthertype, SecurityGroupRuleProtocol(..), SecurityGroupRuleTemplate, canonicalProtocol, getRemote, portRangeSubsumedBy, protocolSubsumedBy, remoteMatch)
 import View.Types exposing (Context)
 
 
@@ -76,9 +76,14 @@ isConnectionPermitted connection rules =
     rules
         |> List.any
             (\rule ->
+                let
+                    -- Read protocols as Neutron does, so a rule for protocol 6 permits a TCP connection.
+                    canonical =
+                        Maybe.map (canonicalProtocol rule.ethertype)
+                in
                 etherTypePermittedBy connection.ethertype rule.ethertype
                     && (rule.direction == connection.direction)
-                    && protocolSubsumedBy connection.protocol rule.protocol
+                    && protocolSubsumedBy (canonical connection.protocol) (canonical rule.protocol)
                     && portsPermittedBy connection.ports ( rule.portRangeMin, rule.portRangeMax )
                     && remotePermittedBy connection.remote rule
             )

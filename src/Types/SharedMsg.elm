@@ -28,6 +28,7 @@ import Types.HelperTypes as HelperTypes
 import Types.Interactivity exposing (InteractionLevel)
 import Types.Jetstream2Accounting
 import Types.LoginIntent
+import Types.SecurityGroupActions exposing (CreationSource)
 import Types.StatusPage exposing (StatusPage)
 import Url
 
@@ -126,9 +127,9 @@ type ProjectSpecificMsgConstructor
     | ReceiveDnsRecordSets (List OpenStack.DnsRecordSet.DnsRecordSet)
     | ReceiveCreateDnsRecordSet ErrorContext (Result HttpErrorWithBody OpenStack.DnsRecordSet.DnsRecordSet)
     | ReceiveDeleteDnsRecordSet ErrorContext (Result HttpErrorWithBody OpenStack.DnsRecordSet.DnsRecordSet)
-    | ReceiveCreateSecurityGroup ErrorContext OSTypes.SecurityGroupTemplate (Result HttpErrorWithBody OSTypes.SecurityGroup)
+    | ReceiveCreateSecurityGroup ErrorContext CreationSource OSTypes.SecurityGroupTemplate (Result HttpErrorWithBody OSTypes.SecurityGroup)
     | ReceiveCreateSecurityGroupRule ErrorContext OSTypes.SecurityGroupUuid (Result HttpErrorWithBody SecurityGroupRule.SecurityGroupRule)
-    | ReceiveDeleteSecurityGroupRule ErrorContext ( OSTypes.SecurityGroupUuid, SecurityGroupRule.SecurityGroupRuleUuid ) (Result Http.Error ())
+    | ReceiveDeleteSecurityGroupRule ErrorContext ( OSTypes.SecurityGroupUuid, SecurityGroupRule.SecurityGroupRuleUuid ) (Maybe SecurityGroupRule.SecurityGroupRule) (Result Http.Error ())
     | ReceiveDeleteSecurityGroup ErrorContext OSTypes.SecurityGroupUuid (Result HttpErrorWithBody ())
     | ReceiveUpdateSecurityGroup ErrorContext OSTypes.SecurityGroupUuid (Result HttpErrorWithBody OSTypes.SecurityGroup)
     | ReceiveUpdateSecurityGroupTags ( OSTypes.SecurityGroupUuid, OSTypes.SecurityGroupTagUpdate )

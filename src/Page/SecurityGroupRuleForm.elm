@@ -104,6 +104,7 @@ newBlankRule index =
     , portRangeMax = Nothing
     , remoteIpPrefix = Nothing
     , remoteGroupUuid = Nothing
+    , remoteAddressGroupUuid = Nothing
     , description = Nothing
     }
 
