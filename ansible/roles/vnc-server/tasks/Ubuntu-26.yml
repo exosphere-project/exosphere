@@ -1,0 +1,117 @@
+---
+- name: Ubuntu repo (old) TigerVNC packages removed
+  ansible.builtin.package:
+    name:
+      - tigervnc-common
+      - tigervnc-tools
+      - tigervnc-standalone-server
+      - tigervnc-scraping-server
+      - tigervnc-viewer
+    state: absent
+  # This stuff waits for APT/dpkg lock if unattended upgrades are running
+  register: "apt_status"
+  until: "apt_status is success"
+  delay: 10
+  retries: 60
+
+# Only root can write to /root. In /tmp, another user could create this file first
+# & change it between the checksum check & the installation.
+- name: Upstream TigerVNC package downloaded
+  ansible.builtin.get_url:
+    url: "{{ vncserver_package_url }}"
+    dest: "/root/{{ vncserver_package }}"
+    checksum: "{{ vncserver_package_checksum }}"
+    mode: "0644"
+  register: "vncserver_package_download"
+  until: "vncserver_package_download is success"
+  delay: 10
+  retries: 5
+
+- name: VNC server package installed
+  ansible.builtin.package:
+    deb: "/root/{{ vncserver_package }}"
+    state: present
+  # This stuff waits for APT/dpkg lock if unattended upgrades are running
+  register: "apt_status"
+  until: "apt_status is success"
+  delay: 10
+  retries: 60
+
+- name: VNC passphrase configured
+  ansible.builtin.include_tasks: passphrase.yml
+
+# w0vncserver proxies a native display instead of using a virtual session
+- name: systemd target set to graphical
+  ansible.builtin.command: systemctl set-default graphical.target
+
+- name: graphical target isolated
+  ansible.builtin.command: systemctl isolate graphical.target
+
+- name: GNOME Display Manager systemd service enabled and started
+  ansible.builtin.systemd_service:
+    name: gdm.service
+    enabled: yes
+    state: started
+
+# GNOME/TigerVNC uses a UUIDv4 token to remember screen sharing permissions
+# This section bypasses the consent popup dialogue when starting a VNC server for the first time
+- name: UUIDv4 token generated
+  ansible.builtin.set_fact:
+    vnc_restore_token: >-
+      {{ lookup('pipe', 'python3 -c "import uuid; print(uuid.uuid4())"') | trim }}
+
+- name: TigerVNC restoretoken written to file
+  ansible.builtin.copy:
+    content: "{{ vnc_restore_token }}"
+    dest: "/home/{{ vnc_server_user }}/.vnc/restoretoken"
+    owner: "{{ vnc_server_user }}"
+    group: "{{ vnc_server_user }}"
+    mode: "0660"
+
+- name: passwd database queried to find uid of vnc_server_user
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Token permissions written to freedesktop permission store
+  ansible.builtin.command: >
+    gdbus call --session 
+      --dest org.freedesktop.impl.portal.PermissionStore
+      --object-path /org/freedesktop/impl/portal/PermissionStore
+      --method org.freedesktop.impl.portal.PermissionStore.Set
+      remote-desktop 
+      true 
+      "{{ vnc_restore_token }}" 
+      "{'': ['yes']}"
+      "<('GNOME', uint32 1, <(int64 1788983495954244, int64 1788983495954244, uint32 3, false, [(uint32 0, uint32 1, <'RHT:QEMU Monitor:0x00000000'>)])>)>"
+  become: true
+  become_user: "{{ vnc_server_user }}"
+  environment:
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[vnc_server_user][1] }}/bus"
+
+- name: "user systemd config directory created"
+  ansible.builtin.file:
+    path: "/home/{{ vnc_server_user }}/.config/systemd/user"
+    state: directory
+    owner: "{{ vnc_server_user }}"
+    group: "{{ vnc_server_user }}"
+    mode: "0755"
+
+- name: "user systemd service file copied"
+  ansible.builtin.copy:
+    src: "w0vncserver.service"
+    dest: "/home/{{ vnc_server_user }}/.config/systemd/user/w0vncserver.service"
+    owner: "{{ vnc_server_user }}"
+    group: "{{ vnc_server_user }}"
+    mode: "0644"
+
+- name: "w0vncserver systemd service enabled and started"
+  ansible.builtin.systemd_service:
+    scope: user
+    name: w0vncserver.service
+    daemon_reload: yes
+    enabled: yes
+    state: started
+  become: true
+  become_user: "{{ vnc_server_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[vnc_server_user][1] }}"

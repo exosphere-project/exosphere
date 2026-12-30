@@ -1,0 +1,11 @@
+---
+vncserver_version: "1.16.2"
+vncserver_package: "tigervncserver_{{ vncserver_version }}-1ubuntu1_amd64.deb"
+
+# Stuck on Ubuntu 24.04 package (tested working on 26.04)
+# because TigerVNC doesn't explicitly offer 26.04 packages
+vncserver_package_url: "https://sourceforge.net/projects/tigervnc/files/stable/{{ vncserver_version }}/ubuntu-24.04LTS/amd64/{{ vncserver_package }}/download"
+
+# TigerVNC's release notes give no checksum. This one was computed from the SourceForge download
+# & matches the SHA-256 that SourceForge lists for the file. Replace it whenever vncserver_version changes.
+vncserver_package_checksum: "sha256:55048dedc7707b9a242740711569b3ab96178f968437d29d4f86bbad7cce6162"
